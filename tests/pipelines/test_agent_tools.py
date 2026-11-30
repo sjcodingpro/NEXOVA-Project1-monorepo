@@ -5,6 +5,7 @@ methods; the routing and graph logic under test is the real code.
 
 Run: uv run pytest tests/pipelines/test_agent_tools.py -q
 """
+import json
 import re
 import sys
 import time
@@ -17,7 +18,7 @@ sys.path.insert(0, str(ROOT))
 
 from data.pipelines import rag  # noqa: E402
 from services.agent import graph as agent_graph  # noqa: E402
-from services.agent import nodes, tools  # noqa: E402
+from services.agent import llm, nodes, tools  # noqa: E402
 
 TICKET_96 = {"id": 96, "title": "Mobile app crashes on iOS 17 after update", "status": "open",
              "category": "technical_failure", "origin": "customer", "branch": "central",
@@ -54,8 +55,8 @@ def stub_rag(monkeypatch, tmp_path):
     monkeypatch.setattr(rag, "retrieve", lambda q: calls.append("retrieve") or [
         {"source_document": "objection-handling", "section": "S", "chunk_index": 0,
          "text": "Nexova offers one additional round of search at no cost."}])
-    monkeypatch.setattr(rag, "generate_answer", lambda q, c: calls.append("generate") or
-                        "We offer one additional round of search at no cost.")
+    monkeypatch.setattr(llm, "chat_json", lambda system, user: calls.append("generate") or json.dumps(
+        {"reply": "We offer one additional round of search at no cost.", "memory_proposal": None}))
     return calls
 
 
@@ -101,8 +102,8 @@ def test_slow_incident_manager_times_out_and_graph_falls_back(monkeypatch, stub_
     record = run("What's the status of ticket 96?")
     assert time.perf_counter() - started < 1.0                       # the graph did not hang
     assert record["tool_outcome"] == "timeout"
-    assert record["node_order"] == ["receive_question", "route_intent", "lookup_ticket",
-                                    "handle_tool_failure", "synthesize_answer"]
+    assert record["node_order"] == ["receive_question", "memory_gate", "recall_memory", "route_intent",
+                                    "lookup_ticket", "handle_tool_failure", "synthesize_answer", "propose_memory"]
     assert "couldn't confirm that ticket's status right now" in record["answer"]
     assert not re.search(r"\b(Open|Resolved|In progress|Discarded)\b", record["answer"])  # no invented status
 

@@ -3,6 +3,7 @@ networks:
     driver: bridge
 
 volumes:
+  redis_data:   # Redis append-only file: agent memory (db 2) and the Celery broker survive restarts
   # Named volumes layered on top of the bind mounts below, specifically
   # so each container's OWN dependency install (built for its actual
   # architecture inside the image) isn't shadowed by the host's copy of
@@ -38,6 +39,9 @@ services:
       RAG_REPO_ROOT: /repo
       # data/ is mounted read-only; agent traces go to a writable folder instead.
       AGENT_TRACE_PATH: /app/.agent_traces/runs.jsonl
+      # Agent memory (Milestone 8 Part 1): its own Redis database (Celery uses db 0), never Qdrant.
+      AGENT_MEMORY_REDIS_URL: redis://redis:6379/2
+      AGENT_MEMORY_AUDIT_PATH: /app/.agent_traces/memory_audit.jsonl
     depends_on:
       - redis
       - qdrant
@@ -66,7 +70,10 @@ services:
     image: redis:7-alpine
     ports:
       - "6379:6379"
-    command: redis-server --maxmemory-policy noeviction
+    # Append-only file + volume: approved agent memories (db 2) must survive a restart.
+    command: redis-server --maxmemory-policy noeviction --appendonly yes
+    volumes:
+      - redis_data:/data
     networks:
       - nexova-network
 

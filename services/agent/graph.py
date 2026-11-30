@@ -2,6 +2,10 @@
 
     receive_question ──(empty/too long)─────────────────────────────────► END
            ▼
+      memory_gate ──(message only answered a pending memory proposal)───► END
+           ▼            (classified approve / reject / edit / unclear; write or discard + audit)
+      recall_memory     (READ approved memories through the memory interface)
+           ▼
       route_intent ──(rag)──────────────────────────┐
            │ (ticket_tool / both)                   ▼
       lookup_ticket ──(failed)──► handle_tool_failure   retrieve ──(error, rag)──► END
@@ -9,6 +13,8 @@
            │ ticket_tool ─────────────┴─► synthesize_answer ◄── both    │ rag: none ─► no_context ─► END
            │ both ───────────────────────────────► retrieve             │
                                                   synthesize_answer ─► END
+    generate, no_context and synthesize_answer all end through propose_memory ─► END
+    (memory_proposal -> BRIEFING policy check -> ONE pending proposal, asked in the reply)
 
 GRAPH is compiled at import time, so a structural error (an edge to a missing node, a node
 with no path to END...) stops the API from starting instead of failing on a live request.
@@ -18,6 +24,7 @@ each run's trace records those checkpoints, the route taken and the sources used
 from __future__ import annotations
 
 import logging
+import os
 import uuid
 from datetime import datetime, timezone
 
@@ -28,7 +35,7 @@ from services.agent import nodes
 from services.agent.state import AgentState
 from services.agent.tracing import save_trace
 
-GRAPH_VERSION = "agent-mcp-v1"
+GRAPH_VERSION = "agent-memory-v1"
 logger = logging.getLogger("nexova.agent")
 SOURCES = {"lookup_ticket": "ticket_tool", "retrieve": "rag"}
 
@@ -36,6 +43,9 @@ SOURCES = {"lookup_ticket": "ticket_tool", "retrieve": "rag"}
 def build_graph(checkpointer=None):
     builder = StateGraph(AgentState)
     builder.add_node("receive_question", nodes.receive_question)
+    builder.add_node("memory_gate", nodes.memory_gate)
+    builder.add_node("recall_memory", nodes.recall_memory)
+    builder.add_node("propose_memory", nodes.propose_memory)
     builder.add_node("route_intent", nodes.route_intent)
     builder.add_node("lookup_ticket", nodes.lookup_ticket_node)
     builder.add_node("handle_tool_failure", nodes.handle_tool_failure)
@@ -46,7 +56,10 @@ def build_graph(checkpointer=None):
 
     builder.add_edge(START, "receive_question")
     builder.add_conditional_edges("receive_question", nodes.route_after_receive,
-                                  {"route_intent": "route_intent", "end": END})
+                                  {"memory_gate": "memory_gate", "end": END})
+    builder.add_conditional_edges("memory_gate", nodes.route_after_memory_gate,
+                                  {"recall_memory": "recall_memory", "end": END})
+    builder.add_edge("recall_memory", "route_intent")
     builder.add_conditional_edges("route_intent", nodes.route_after_intent,
                                   {"retrieve": "retrieve", "lookup_ticket": "lookup_ticket"})
     builder.add_conditional_edges("lookup_ticket", nodes.route_after_lookup,
@@ -57,9 +70,10 @@ def build_graph(checkpointer=None):
     builder.add_conditional_edges("retrieve", nodes.route_after_retrieve,
                                   {"generate": "generate", "no_context": "no_context",
                                    "synthesize_answer": "synthesize_answer", "end": END})
-    builder.add_edge("generate", END)
-    builder.add_edge("no_context", END)
-    builder.add_edge("synthesize_answer", END)
+    builder.add_edge("generate", "propose_memory")
+    builder.add_edge("no_context", "propose_memory")
+    builder.add_edge("synthesize_answer", "propose_memory")
+    builder.add_edge("propose_memory", END)
     return builder.compile(checkpointer=checkpointer)
 
 
@@ -86,14 +100,22 @@ def _checkpoints(graph, config) -> list[dict]:
     return out
 
 
-def run_agent(question: str, *, graph=None, persist: bool = True) -> dict:
-    """Run the graph for one question and return (and persist) its trace record."""
+def run_agent(question: str, *, session_id: str | None = None, user_id: str | None = None,
+              graph=None, persist: bool = True) -> dict:
+    """Run the graph for one message of a conversation and return (and persist) its trace.
+
+    session_id ties the turns of one conversation together (a memory proposal made in one turn is
+    answered in the next); user_id is the support agent who would authorise a memory write. No
+    user_id -> the agent still answers, but never offers to remember anything."""
     graph = graph or GRAPH
+    session_id = session_id or f"sess-{uuid.uuid4().hex[:10]}"
+    user_id = user_id or os.environ.get("AGENT_DEFAULT_USER_ID") or None
     trace_id = f"run-{uuid.uuid4().hex[:12]}"
     config = {"configurable": {"thread_id": trace_id}}
     started = datetime.now(timezone.utc)
     try:
-        final = graph.invoke({"question": question, "trace_steps": []}, config)
+        final = graph.invoke({"question": question, "trace_steps": [],
+                              "session": {"session_id": session_id, "user_id": user_id}}, config)
     except Exception as exc:  # anything a node didn't handle itself
         final = {"question": question, "error": "agent_failed", "answer": None,
                  "trace_steps": [{"node": "graph", "summary": f"failed: {type(exc).__name__}",
@@ -104,6 +126,8 @@ def run_agent(question: str, *, graph=None, persist: bool = True) -> dict:
         "graph_version": GRAPH_VERSION,
         "started_at": started.isoformat(timespec="seconds"),
         "question": question,
+        "session_id": session_id,
+        "user_id": user_id,
         "route": final.get("route"),
         "route_rationale": final.get("route_rationale"),
         # Which data sources ran, in order: "ticket_tool" (incident manager) and/or "rag".
@@ -115,6 +139,12 @@ def run_agent(question: str, *, graph=None, persist: bool = True) -> dict:
         "steps": steps,
         "answer": final.get("answer"),
         "error": final.get("error"),
+        # Memory evidence: what was recalled, proposed and decided in this turn.
+        "memory": {
+            "recalled": [m["memory_id"] for m in final.get("memories") or []],
+            "proposal": final.get("memory_proposal"),
+            "decision": final.get("memory_decision"),
+        },
         "checkpoints": _checkpoints(graph, config) if getattr(graph, "checkpointer", None) else [],
     }
     if persist:

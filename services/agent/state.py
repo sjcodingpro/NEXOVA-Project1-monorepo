@@ -9,13 +9,19 @@ Deliberately NOT included:
 Part 2 adds only what routing and the ticket tool need: the router's decision (route,
 rationale, the ticket id or status it extracted), the tool's typed result, and the honest
 fallback text when the tool fails.
+
+Milestone 8 Part 1 (memory) adds the session (who is talking, so every memory write has an
+author), the approved memories recalled for this turn, the model's memory_proposal (a
+suggestion, never written from state) and the classified decision on a pending proposal.
+Pending proposals themselves live in the memory store, not in graph state: each run is a new
+thread, and the proposal must survive until the user's NEXT message.
 """
 from __future__ import annotations
 
 import operator
 from typing import Annotated, Literal, TypedDict
 
-Route = Literal["rag", "ticket_tool", "both"]
+Route = Literal["rag", "ticket_tool", "both", "memory_decision"]
 
 
 class AgentState(TypedDict, total=False):
@@ -32,3 +38,10 @@ class AgentState(TypedDict, total=False):
     # Each node appends one entry; the reducer concatenates instead of overwriting, so the
     # final state holds the full ordered list of what ran and what it produced.
     trace_steps: Annotated[list[dict], operator.add]
+    # ---- memory (Milestone 8 Part 1)
+    session: dict                    # {"session_id", "user_id"}: user_id authorises memory writes
+    memories: list[dict] | None      # approved MemoryEntry dicts recalled for this question
+    memory_proposal: dict | None     # MemoryProposal from the structured model output (not yet offered)
+    memory_decision: dict | None     # Decision on the pending proposal, if there was one
+    memory_resolved: bool            # a pending proposal was closed this turn (no new one this turn)
+    memory_note: str | None          # what happened to the pending proposal, shown with the answer

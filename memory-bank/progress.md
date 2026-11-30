@@ -174,3 +174,21 @@
 - Known retrieval gap: "what does our replacement guarantee cover?" scores just under min_score 0.30 with
   pplx-embed, so the agent honestly says the knowledge base has nothing (no invention). Mixed-question eval uses
   the shortlist question instead; threshold deliberately not lowered.
+
+## Support agent memory — Milestone 8 Part 1 (`feature/agent-memory`, 2026-11-30)
+
+- [x] `services/agent/memory/`: schemas, BRIEFING policy, explicit read/write `MemoryStore` interface
+      (`RedisMemoryStore` in its own Redis db 2 + `InMemoryMemoryStore`), append-only audit, intent classifier,
+      structured single-call self-evaluation, consolidation, CLI (`python -m services.agent.memory ...`), evidence script
+- [x] Graph: `receive_question → memory_gate → recall_memory → route_intent → … → generate (reply + memory_proposal)
+      → propose_memory → END`; GRAPH_VERSION `agent-memory-v1`
+- [x] API: `session_id` in request/response, `X-Nexova-User-Id` authorises writes, `GET /agent/memory`, `GET /agent/memory/audit`
+- [x] docker-compose: `AGENT_MEMORY_REDIS_URL=redis://redis:6379/2`, Redis append-only + `redis_data` volume
+- [x] Tests: `test_memory_flow.py`, `test_memory_components.py` (deterministic; naive scripted model); evidence in
+      `docs/agent/MEMORY_EVIDENCE.md`; design in `docs/agent/MEMORY.md`
+- Decision: Redis key-value over VectorDB (few, exact, correctable facts; upsert by topic_key; real deletes).
+- Decision: one store tagged by business line (support agents' memory is ~all support; per-line cap).
+- Decision: route_intent sends "tickets in general" statements/questions (no id, no status) to RAG, so corrections
+  reach the model instead of "which ticket do you mean?".
+- Open: recorded eval fixtures predate memory (evals ignore memory nodes); re-record with live services.
+- Next: Milestone 8 Part 2 (guardrails) merges this branch and runs memory proposals through the input guards.

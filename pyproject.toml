@@ -13,11 +13,15 @@ dependencies = [
     "pandas>=3.1.1",
     "python-dotenv>=1.2.4",
     "qdrant-client>=1.20.0",
+    "redis>=8.2.0",
     "scikit-learn>=1.9.1",
     "xgboost>=3.4.1",
 ]
 
 [dependency-groups]
 dev = [
+    "fakeredis>=2.41.0",
+    "fastapi==0.115.0",
+    "httpx>=0.28.1",
     "pytest>=9.2.0",
 ]
