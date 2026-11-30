@@ -262,6 +262,10 @@ _NOTES = {
 }
 
 
+_SELF_ASK = re.compile(r"[^.!?\n]*\b(want|shall|should|would you like|do you want) (me|i)( to)? (remember|save|store|note)\b[^.!?\n]*[.!?]?",
+                       re.I)
+
+
 def _session(state: dict) -> tuple[str | None, str | None]:
     s = state.get("session") or {}
     return s.get("session_id"), s.get("user_id")
@@ -365,6 +369,8 @@ def propose_memory(state: dict):
         elif existing and existing.fact == p.fact:
             outcome = "not offered: already in memory unchanged"
         else:
+            # The question is asked by the harness, once; drop any the model added on its own.
+            answer = _SELF_ASK.sub("", answer).strip() or answer
             pending = PendingProposal(session_id=session_id, user_id=user_id, proposal=p,
                                       origin_message=state["question"],
                                       replaces_fact=existing.fact if existing else None)

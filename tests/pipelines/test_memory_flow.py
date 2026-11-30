@@ -306,3 +306,13 @@ def test_memory_never_touches_the_rag_knowledge_collection(chat, monkeypatch):
     monkeypatch.setattr(rag, "upsert", forbidden, raising=False)
     chat(MEMORABLE["sla_payroll_retail"]); chat("yes")
     assert len(store().list()) == 1
+
+
+def test_the_proposal_question_is_asked_once_even_if_the_model_asks_too(chat, monkeypatch):
+    def chatty(s, u):
+        out = json.loads(scripted_model(s, u))
+        out["reply"] += " Should I remember this for next time?"
+        return json.dumps(out)
+    monkeypatch.setattr(llm, "chat_json", chatty)
+    r = chat(MEMORABLE["sla_payroll_retail"])
+    assert r["answer"].lower().count("remember this") == 1
