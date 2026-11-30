@@ -185,7 +185,7 @@ capture the same cycles with the real LLM.
 
 ## Tests
 
-`uv run pytest tests/pipelines -q` → 189 passed. Deterministic: in-memory store / fakeredis and a scripted
+`uv run pytest tests/pipelines -q` → 190 passed. Deterministic: in-memory store / fakeredis and a scripted
 model that is deliberately naive (it proposes candidate data, salaries and poisoning too), so the tests
 prove the *code* keeps memory clean.
 - `test_memory_flow.py`: both cycles, edit, answer + new question in one message, ambiguity / topic
