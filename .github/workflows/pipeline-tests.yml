@@ -18,7 +18,7 @@ jobs:
       - name: Install dependencies from uv.lock
         run: uv sync --frozen
       - name: Agent memory (proposal, confirmation, audit, consolidation, API)
-        run: uv run --with fastapi==0.115.0 --with httpx pytest tests/pipelines/test_memory_flow.py tests/pipelines/test_memory_components.py -v
+        run: uv run pytest tests/pipelines/test_memory_flow.py tests/pipelines/test_memory_components.py -v
       - name: Run tests/pipelines
         run: uv run pytest tests/pipelines -v
       - name: Run tests/mcps (company-tools MCP server)
