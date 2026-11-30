@@ -162,7 +162,9 @@ forbidden content, or edits it in, still gets `write_refused`. The model's judgm
 6. Rejected and blocked attempts stay in the audit, so repeated poisoning is visible.
 7. The RAG `*_knowledge` collection is never written.
 
-Part 2 (guardrails) will add an input / injection guard in front of all of this.
+Part 2 (guardrails) adds an input / injection guard in front of all of this. A blocked message also
+closes a pending proposal, and proposals must pass the guardrails too. See
+[`GUARDRAILS.md`](GUARDRAILS.md#memory-part-1-runs-inside-the-harness).
 
 **5. Why no multi-agent architecture?** Self-evaluation is one extra field (`memory_proposal`) in the
 JSON the model already returns for the reply (`self_eval.respond`, one call). Everything else is
@@ -215,4 +217,4 @@ prove the *code* keeps memory clean.
   the memory nodes, so they still pass. Re-record them with `uv run python -m services.agent.record_eval_traces`.
 - The BRIEFINGs differ on the audience: Part 1 names internal support agents, while Part 2 opens the agent
   to external customers. Memory writes require an identified internal user, so external sessions can read
-  approved facts but never propose or write. Part 2's guardrails will sit in front of this.
+  approved facts but never propose or write. Part 2's guardrails sit in front of this.

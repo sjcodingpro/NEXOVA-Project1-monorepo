@@ -17,17 +17,21 @@ ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT))
 FIXTURES = ROOT / "tests" / "pipelines" / "fixtures" / "agent_traces"
 
-from services.agent.nodes import NO_CONTEXT_ANSWER  # noqa: E402
+from services.agent.harness.policy import REDIRECT_LINE  # noqa: E402
 
-# Fixtures recorded before agent memory (graph "agent-mcp-v1") have no memory_gate /
-# recall_memory / propose_memory steps. Comparing the order WITHOUT those nodes keeps every eval
-# valid for the old recordings and for re-recorded ones (graph "agent-memory-v1").
-MEMORY_NODES = {"memory_gate", "recall_memory", "propose_memory"}
-GRAPH_VERSIONS = {"agent-mcp-v1", "agent-memory-v1"}
+# Fixtures recorded before the guardrails (graph "agent-mcp-v1") have no input_guard /
+# output_guard steps. Comparing the order WITHOUT those two nodes keeps every eval valid both for
+# the old recordings and for re-recorded ones (graph "agent-guardrails-v1").
+GUARD_NODES = {"input_guard", "output_guard",
+               "memory_gate", "recall_memory", "propose_memory"}   # + Milestone 8 Part 1 memory nodes
+GRAPH_VERSIONS = {"agent-mcp-v1", "agent-memory-v1", "agent-guardrails-v1"}
+# What the pre-guardrail graph answered when nothing cleared min_score (sales wording).
+LEGACY_NO_CONTEXT_ANSWER = ("I don't have information about that in Nexova's sales knowledge base. "
+                            "Please check with a senior account manager before answering the prospect.")
 
 
 def order(record: dict) -> list[str]:
-    return [n for n in record["node_order"] if n not in MEMORY_NODES]
+    return [n for n in record["node_order"] if n not in GUARD_NODES]
 
 
 def trace(name: str) -> dict:
@@ -91,10 +95,14 @@ def test_eval_empty_question_ends_before_retrieval():
 # ----------------------------------- eval 4: no context -> honest answer, model not called
 def test_eval_off_topic_question_gets_honest_answer_without_generation():
     record = trace("off_topic_weather")
-    assert order(record) == ["receive_question", "route_intent", "retrieve", "no_context"]
-    assert step(record, "retrieve")["output"]["chunks"] == []
     assert "generate" not in record["node_order"]
-    assert record["answer"] == NO_CONTEXT_ANSWER
+    if record["graph_version"] == "agent-mcp-v1":     # recorded before the guardrails
+        assert order(record) == ["receive_question", "route_intent", "retrieve", "no_context"]
+        assert step(record, "retrieve")["output"]["chunks"] == []
+        assert record["answer"] == LEGACY_NO_CONTEXT_ANSWER
+    else:                                             # guardrails: weather is small talk -> redirect
+        assert record["route"] == "casual" and "retrieve" not in record["node_order"]
+        assert record["answer"].endswith(REDIRECT_LINE)
 
 
 # ------------------------------------------------ eval 5: every transition is checkpointed

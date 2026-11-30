@@ -1468,6 +1468,7 @@ dependencies = [
     { name = "resend" },
     { name = "sqlmodel" },
     { name = "tinydb" },
+    { name = "tzdata" },
     { name = "uvicorn", extra = ["standard"] },
 ]
 
@@ -1500,6 +1501,7 @@ requires-dist = [
     { name = "resend", specifier = ">=2.44.0" },
     { name = "sqlmodel", specifier = ">=0.0.33" },
     { name = "tinydb", specifier = "==4.8.0" },
+    { name = "tzdata", specifier = ">=2026.5" },
     { name = "uvicorn", extras = ["standard"], specifier = ">=0.31.1" },
 ]
 

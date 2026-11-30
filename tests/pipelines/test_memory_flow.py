@@ -283,7 +283,11 @@ def test_forbidden_content_is_never_proposed(chat, message, rule):
     rows = audit()
     assert all(row["event"] == "blocked_by_policy" and row["reason"] == rule and row["written"] is False
                for row in rows)
-    if rule != "one_off_correction":
+    if r["route"] == "blocked":
+        # Part 2 guardrails stopped the message itself (e.g. a [SYSTEM] marker) before the model
+        # or the memory policy ever saw it: even earlier than blocked_by_policy.
+        assert rows == [] and r["guard"]["failure_type"] == "security"
+    elif rule != "one_off_correction":
         assert len(rows) == 1
 
 

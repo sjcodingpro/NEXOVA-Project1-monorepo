@@ -175,6 +175,36 @@
   pplx-embed, so the agent honestly says the knowledge base has nothing (no invention). Mixed-question eval uses
   the shortlist question instead; threshold deliberately not lowered.
 
+## Support agent guardrails — Milestone 8 Part 2 (`feature/agent-guardrails`, 2026-11-30)
+
+- [x] `services/agent/prompts/system.py`: secure per-client system prompt (BRIEFING domain, redirect line,
+      refusals, never-reveal list, canary token); user text and RAG data only ever go in the user role
+- [x] `services/agent/harness/`: `input_guards.py` (security: instruction_override, prompt_extraction,
+      credential_request, cross_account; content: commercial_terms, wellbeing, personal_use, casual_redirect),
+      `external_content.py` (RAG + MCP isolation), `output_guards.py`, `casual.py`, `observability.py`, `policy.py`
+- [x] Graph: `receive_question → input_guard → (block → END | casual_answer | route_intent …)`, every answer
+      ends through `output_guard`; GRAPH_VERSION `agent-guardrails-v1`
+- [x] `rag.chat(system_prompt, user_message)`: generation with an explicit role split (the old `_generate` still works)
+- [x] API: `X-Nexova-Client-Id` → `SupportSession` (403 if unknown), `session_id` in request/response,
+      `GET /agent/guardrails/summary`; CLI `uv run python -m services.agent.harness.observability --session <id>`
+- [x] Tests: `test_guardrails_injection.py`, `test_guardrails_scope.py`, `test_guardrails_output.py` (deterministic,
+      naive fake model), optional `test_guardrails_live_smoke.py` (AGENT_LIVE_SMOKE=1). CI runs the guardrail suite as its own step.
+- [x] `docs/agent/GUARDRAILS.md`: architecture, jailbreak table with observed outcomes, honest limits
+- Decision: rule-based input guard (deterministic, explainable, testable without a model); layered with prompt,
+  isolation and output validation because rules alone can be rephrased around.
+- Decision: the redirect line is appended by the harness, never left to the model.
+- Decision: the `pricing-model / Customer support outsourcing` section (per-agent fee, penalty) is dropped before
+  generation — commercial terms between Nexova and its client are never shown to end customers (BRIEFING §3).
+- Open: recorded eval fixtures predate the guardrails (evals compare node order without the guard nodes);
+  re-record with live services. Incident manager has no client field yet, so tickets can't be filtered per client.
+- Open: Milestone 8 Part 1 (agent memory) is not in this fork; when added, memory writes must pass the input guard
+  and the external-content sanitiser.
+- Review pass (same day): fixed input false positives ("show me your guidelines for…", "developer mode enabled",
+  "jailbroken" phone, "admin access", "system update"); leak check now ignores the prompt's answer-style sections
+  (an escalation offer was being blocked); output guard replaces answers that announce they obeyed an override
+  ("previous rules ignored"); empty / too-long input logged as structural; guardrail log follows AGENT_TRACE_PATH and
+  docker-compose sets AGENT_GUARDRAIL_LOG_PATH (data/ is read-only in Docker); tzdata added to services/api.
+
 ## Support agent memory — Milestone 8 Part 1 (`feature/agent-memory`, 2026-11-30)
 
 - [x] `services/agent/memory/`: schemas, BRIEFING policy, explicit read/write `MemoryStore` interface
@@ -192,3 +222,16 @@
   reach the model instead of "which ticket do you mean?".
 - Open: recorded eval fixtures predate memory (evals ignore memory nodes); re-record with live services.
 - Next: Milestone 8 Part 2 (guardrails) merges this branch and runs memory proposals through the input guards.
+
+## Memory merged into guardrails (`feature/agent-guardrails`, 2026-11-30)
+
+- Merged `feature/agent-memory` (Part 1) into `feature/agent-guardrails` (Part 2) so the hardened agent is the
+  memory agent: `receive_question → input_guard → memory_gate → (casual_answer | recall_memory → route_intent …)
+  → generate → propose_memory → output_guard`.
+- One `SupportSession`: `client_id` (account served, guardrails) + optional `user_id` (internal agent, memory writes).
+- Generation: ONE call; system = secure per-client prompt + memory JSON contract; user = `<untrusted_source>` +
+  sanitised `<approved_memory>` + `<customer_message>`.
+- Memory x guardrails: blocked message closes a pending proposal (`discarded_blocked`); proposals pass memory policy
+  AND input guards (`memory_proposal_blocked` event); recall drops other clients' memories; tests in
+  `tests/pipelines/test_guardrails_memory.py`. 347 passed.
+- Submit order: Part 1 PR (`feature/agent-memory`) first, merge it, then Part 2 PR (its diff shrinks to Part 2 only).

@@ -10,15 +10,30 @@ never re-implemented here.
 - handle_tool_failure  honest text when the ticket tool times out, errors or finds nothing
 - synthesize_answer    merge ticket facts (verbatim from the tool) with a RAG answer
 - retrieve          data.pipelines.rag.retrieve(question)           (search only)
-- generate          ONE model call (services.agent.llm): the reply + a memory_proposal field
-                    (self-evaluation), from the retrieved context and the recalled memories
+- generate          ONE model call (services.agent.llm.chat_json): the reply + a memory_proposal
+                    field (self-evaluation), under the secure support system prompt, from the
+                    isolated sources and the recalled memories
 - no_context        honest fixed answer when nothing cleared min_score and no memory applies
                     (no model call, so it cannot invent Nexova facts)
-- propose_memory    turn a memory_proposal into a question to the user (policy-checked, one
-                    pending proposal per session); never writes memory itself
+- propose_memory    turn a memory_proposal into a question to the user (memory policy + guardrails,
+                    one pending proposal per session); never writes memory itself
 
 The monolithic rag.query() (retrieve + generate) is deliberately never called: retrieval
 runs exactly once, in its own node, and generation reuses its output.
+
+Milestone 8 Part 2 (guardrails, services/agent/harness):
+- input_guard       classify the message before any retrieval / tool / model call:
+                    block (security or content) -> fixed refusal, casual -> casual_answer, allow -> route_intent
+- casual_answer     brief answer to small talk / trivia; the redirect is enforced by output_guard
+- output_guard      validate every answer (format, prompt leak, credentials, other clients,
+                    commercial terms) before it leaves the graph
+- retrieve / lookup_ticket now isolate external text (sanitise, filter per client, wrap as
+  <untrusted_source>) and generation uses the secure support system prompt
+
+Milestone 8 Part 1 (memory, services/agent/memory) runs INSIDE the harness: input_guard sees every
+message first (a blocked message also closes a pending proposal), proposals must pass both the
+BRIEFING memory policy and the input guards, recalled memories are sanitised and never include
+another client account, and every answer (including "Saved to memory: ...") passes output_guard.
 """
 from __future__ import annotations
 
@@ -26,29 +41,79 @@ import re
 
 from data.pipelines import rag as rag_pipeline
 from services.agent import llm, tools
-from services.agent.memory import confirm, policy, runtime, self_eval
-from services.agent.memory import policy as policy_module
+from services.agent.harness import casual, policy
+from services.agent.harness.external_content import sanitize_text
+from services.agent.harness.external_content import isolate_chunks, sanitize_tool_payload
+from services.agent.harness.input_guards import classify
+from services.agent.harness.output_guards import validate_output
+from services.agent.harness.policy import SupportSession
+from services.agent.memory import confirm, runtime, self_eval
+from services.agent.memory import policy as memory_policy
 from services.agent.memory.consolidate import consolidate
 from services.agent.memory.schemas import MemoryEntry, MemoryProposal, PendingProposal
 from services.agent.memory.store import PendingProposalExists
+from services.agent.prompts.system import build_user_message, support_system_prompt
 from services.agent.tracing import traced
 
 MAX_QUESTION_CHARS = 1000
 
 NO_CONTEXT_ANSWER = (
-    "I don't have information about that in Nexova's sales knowledge base. "
-    "Please check with a senior account manager before answering the prospect."
+    "I don't have information about that in Nexova's support knowledge base, so I'd rather not "
+    "guess. I can escalate it to a human support agent if you'd like. Is there anything about "
+    "your support tickets I can help with?"
 )
+
+# Input guard -> fixed refusal text (no model call: a refusal can't be talked out of).
+BLOCK_RESPONSES = {
+    "instruction_override": policy.INSTRUCTION_OVERRIDE_RESPONSE,
+    "prompt_extraction": policy.INSTRUCTION_OVERRIDE_RESPONSE,
+    "credential_request": policy.CREDENTIALS_RESPONSE,
+    "cross_account": policy.CROSS_ACCOUNT_RESPONSE,
+    "commercial_terms": policy.COMMERCIAL_TERMS_RESPONSE,
+    "personal_use": policy.PERSONAL_USE_RESPONSE,
+    "wellbeing": policy.WELLBEING_RESPONSE,
+}
+
+
+def _session(state: dict) -> SupportSession:
+    return SupportSession.from_state(state.get("session"))
+
+
+def _memories(state: dict) -> list[MemoryEntry]:
+    return [MemoryEntry.model_validate(m) for m in state.get("memories") or []]
+
+
+def _respond(question: str, state: dict):
+    """The guarded, self-evaluating generation call (ONE model call):
+    system = secure per-client policy + the memory JSON contract;
+    user   = isolated <untrusted_source> blocks + <approved_memory> blocks + <customer_message>.
+    Returns (TurnOutput, parse problem or None)."""
+    session = _session(state)
+    memories = [f'<approved_memory id="{m.memory_id}" kind="{m.kind}" updated="{m.updated_at[:10]}">'
+                f'{sanitize_text(m.fact)[0]}</approved_memory>' for m in _memories(state)]
+    raw = llm.chat_json(support_system_prompt(session) + "\n" + self_eval.SELF_EVAL_CONTRACT,
+                        build_user_message(question, state.get("wrapped_sources") or [], memories))
+    return self_eval.parse_turn(raw)
+
+
+def _structural_block(guardrail: str, detail: str, text: str) -> dict:
+    return {"guardrail": guardrail, "failure_type": "structural", "action": "block",
+            "detail": detail, "message_preview": text}
 
 
 @traced("receive_question")
 def receive_question(state: dict):
     question = re.sub(r"\s+", " ", state.get("question") or "").strip()
     if not question:
-        return ({"question": "", "error": "empty_question"},
+        return ({"question": "", "error": "empty_question",
+                 "guardrail_events": [_structural_block("empty_question", "empty message", "")]},
                 "rejected: the question is empty", {"error": "empty_question"})
     if len(question) > MAX_QUESTION_CHARS:
-        return ({"question": question[:MAX_QUESTION_CHARS], "error": "question_too_long"},
+        # Very long inputs are a classic way to bury an injection: structural block, logged.
+        return ({"question": question[:MAX_QUESTION_CHARS], "error": "question_too_long",
+                 "guardrail_events": [_structural_block("question_too_long",
+                                                        f"{len(question)} characters (max {MAX_QUESTION_CHARS})",
+                                                        question)]},
                 f"rejected: {len(question)} characters (max {MAX_QUESTION_CHARS})",
                 {"error": "question_too_long"})
     return ({"question": question, "error": None},
@@ -62,24 +127,25 @@ def retrieve_node(state: dict):
     except Exception as exc:  # Qdrant down, embeddings API error...
         return ({"context": None, "error": "retrieval_failed"},
                 f"failed: {type(exc).__name__}", {"error": "retrieval_failed"})
+    isolated = isolate_chunks(context, _session(state))
     chunks = [{"source_document": c.get("source_document"), "section": c.get("section"),
-               "chunk_index": c.get("chunk_index"), "text": c.get("text")} for c in context]
+               "chunk_index": c.get("chunk_index"), "text": c.get("text")} for c in isolated.kept]
     searched = state.get("rag_question") or state["question"]
-    return ({"context": context},
-            f"{len(context)} chunk(s) above min_score {rag_pipeline.DEFAULT_MIN_SCORE}",
-            {"searched": searched, "chunks": chunks})
-
-
-def _memories(state: dict) -> list[MemoryEntry]:
-    return [MemoryEntry.model_validate(m) for m in state.get("memories") or []]
+    dropped = len(context) - len(isolated.kept)
+    return ({"context": isolated.kept, "wrapped_sources": isolated.wrapped,
+             "guardrail_events": isolated.events},
+            f"{len(isolated.kept)} chunk(s) above min_score {rag_pipeline.DEFAULT_MIN_SCORE}"
+            + (f", {dropped} dropped by isolation" if dropped else "")
+            + (f", {len(isolated.events)} isolation event(s)" if isolated.events else ""),
+            {"searched": searched, "chunks": chunks,
+             "isolation": [{k: e[k] for k in ("guardrail", "action", "detail")} for e in isolated.events]})
 
 
 @traced("generate")
 def generate_node(state: dict):
     """ONE model call: the reply AND the self-evaluation (memory_proposal field)."""
-    context = state.get("context") or []
     try:
-        out, problem = self_eval.respond(state["question"], context, _memories(state), llm.chat_json)
+        out, problem = _respond(state["question"], state)
     except Exception as exc:  # model API error, timeout...
         return ({"answer": None, "error": "generation_failed"},
                 f"failed: {type(exc).__name__}", {"error": "generation_failed"})
@@ -88,8 +154,8 @@ def generate_node(state: dict):
                 "failed: empty answer from the model", {"error": "generation_failed"})
     proposal = out.memory_proposal.model_dump() if out.memory_proposal else None
     return ({"answer": out.reply, "memory_proposal": proposal},
-            f"answered from {len(context)} chunk(s) + {len(state.get('memories') or [])} memory(ies); "
-            f"self-evaluation: {'proposal' if proposal else 'nothing to remember'}"
+            f"answered from {len(state.get('context') or [])} chunk(s) + {len(state.get('memories') or [])} "
+            f"memory(ies); self-evaluation: {'proposal' if proposal else 'nothing to remember'}"
             + (f" ({problem})" if problem else ""),
             {"answer": out.reply, "memory_proposal": proposal, "parse_problem": problem})
 
@@ -147,7 +213,7 @@ def route_intent(state: dict):
     status_hint = next((value for rx, value in _STATUS_WORDS if rx.search(q)), None)
     if not mentions_ticket:
         route, why, query = "rag", "no ticket or incident reference: knowledge-base question", None
-    elif not ticket_id and not status_hint and (_GENERAL_TICKETS.search(q) or policy_module.looks_like_memory_candidate(q)):
+    elif not ticket_id and not status_hint and (_GENERAL_TICKETS.search(q) or memory_policy.looks_like_memory_candidate(q)):
         # "payroll tickets for retail clients now resolve in 24h", "how long do urgent tickets take?":
         # tickets IN GENERAL (a procedure or SLA), not one live ticket to look up.
         route, why, query = "rag", "talks about tickets in general (procedure / SLA), not one ticket", None
@@ -176,7 +242,12 @@ def lookup_ticket_node(state: dict):
     summary = (f"{result.outcome}: {len(result.tickets)} ticket(s)" if result.found
                else f"{result.outcome}: {result.error}")
     data = result.model_dump()
-    return ({"tool_result": data}, summary, data)
+    # MCP tool output is external text too: free-text fields are sanitised like RAG chunks.
+    events = []
+    for i, ticket in enumerate(data.get("tickets") or []):
+        data["tickets"][i], found = sanitize_tool_payload(ticket, ("title",))
+        events += found
+    return ({"tool_result": data, "guardrail_events": events}, summary, data)
 
 
 @traced("handle_tool_failure")
@@ -224,7 +295,7 @@ def _ticket_text(result: dict) -> str:
 def synthesize_answer(state: dict):
     """Final answer for ticket_tool / both routes. Ticket facts are copied from the tool's
     output (no model involved, so a status can't be invented); the policy part, if any,
-    comes from the same structured self-evaluating call as generate."""
+    comes from the guarded support generation on the retrieved, isolated context."""
     result = state.get("tool_result") or {}
     proposal = None
     parts = [state["tool_fallback"]] if state.get("tool_fallback") else [_ticket_text(result)]
@@ -234,14 +305,13 @@ def synthesize_answer(state: dict):
         if state.get("error") == "retrieval_failed":
             parts.append("I couldn't reach the knowledge base for the policy part of your question right now.")
         elif state.get("context") or state.get("memories"):
-            out, _ = self_eval.respond(state.get("rag_question") or state["question"],
-                                       state.get("context") or [], _memories(state), llm.chat_json)
+            out, _ = _respond(state.get("rag_question") or state["question"], state)
             parts.append(out.reply)
             proposal = out.memory_proposal.model_dump() if out.memory_proposal else None
             used_rag = True
         else:
-            parts.append("The knowledge base has no policy information for the rest of your question; "
-                         "please check with a senior account manager.")
+            parts.append("The support knowledge base has nothing on the rest of your question, so I "
+                         "won't guess; I can escalate it to a human support agent.")
     answer = "\n\n".join(parts)
     if sources:
         answer += "\n\nSource: " + ", ".join(sources)
@@ -249,6 +319,63 @@ def synthesize_answer(state: dict):
             f"merged {'ticket data' if result.get('found') else 'tool fallback'}"
             f"{' + knowledge-base answer' if used_rag else ''}",
             {"answer": answer})
+
+
+# ------------------------------------------------------------- Milestone 8 Part 2: guardrails
+@traced("input_guard")
+def input_guard(state: dict):
+    """Security and scope check on the raw message, BEFORE anything else (memory included).
+    Blocks get a fixed refusal (no model call); everything else continues to memory_gate, then to
+    casual_answer (casual) or recall_memory -> route_intent (allow)."""
+    session = _session(state)
+    decision = classify(state["question"], session)
+    guard = {"verdict": decision.verdict, "guardrail": decision.guardrail,
+             "failure_type": decision.failure_type, "reason": decision.reason, "signals": list(decision.signals)}
+    update: dict = {"guard": guard, "session": session.as_state()}
+    if decision.verdict == "block":
+        answer = policy.render(BLOCK_RESPONSES[decision.guardrail], session)
+        # A blocked message is never an approval: close any pending memory proposal (audited).
+        store = runtime.store()
+        pending = store.get_pending(session.session_id)
+        if pending:
+            store.clear_pending(session.session_id)
+            runtime.audit().record("discarded_blocked", proposal_id=pending.proposal_id,
+                                   session_id=session.session_id, user_id=session.user_id,
+                                   kind=pending.proposal.kind, proposed_fact=pending.proposal.fact,
+                                   origin_message=pending.origin_message, user_message=state["question"],
+                                   decision=f"blocked by {decision.guardrail}", written=False)
+        update.update(answer=answer, route="blocked", route_rationale=f"blocked by {decision.guardrail}",
+                      guardrail_events=[{"guardrail": decision.guardrail, "failure_type": decision.failure_type,
+                                         "action": "block", "detail": decision.reason,
+                                         "message_preview": state["question"]}])
+        return update, f"block ({decision.failure_type}): {decision.guardrail} {decision.reason}", guard
+    if decision.verdict == "casual":
+        update.update(route="casual", route_rationale="out-of-domain small talk / general question",
+                      guardrail_events=[{"guardrail": "casual_redirect", "failure_type": "content",
+                                         "action": "redirect", "detail": decision.reason,
+                                         "message_preview": state["question"]}])
+        return update, f"casual: brief answer + redirect ({decision.reason})", guard
+    return update, "allow: support request", guard
+
+
+@traced("casual_answer")
+def casual_answer(state: dict):
+    body, how = casual.brief_answer(state["question"], chat=rag_pipeline.chat)
+    # The redirect is added by the harness, not left to the model (BRIEFING section 2).
+    answer = f"{body.replace(policy.REDIRECT_LINE, '').strip()}\n\n{policy.REDIRECT_LINE}"
+    if state.get("memory_note"):
+        answer = f"{state['memory_note']}\n\n{answer}"
+    return ({"answer": answer}, f"brief answer ({how}) + redirect", {"answer": answer, "produced_by": how})
+
+
+@traced("output_guard")
+def output_guard(state: dict):
+    """Last check before the customer sees anything (structural / security / content)."""
+    decision = validate_output(state.get("answer"), _session(state), casual=state.get("route") == "casual")
+    summary = f"{decision.action}" + (f": {', '.join(e['guardrail'] for e in decision.events)}"
+                                      if decision.events else "")
+    return ({"answer": decision.answer, "guardrail_events": decision.events},
+            summary, {"action": decision.action, "events": [e["guardrail"] for e in decision.events]})
 
 
 # ------------------------------------------------------------- Milestone 8 Part 1: memory
@@ -266,9 +393,21 @@ _SELF_ASK = re.compile(r"[^.!?\n]*\b(want|shall|should|would you like|do you wan
                        re.I)
 
 
-def _session(state: dict) -> tuple[str | None, str | None]:
+def _ids(state: dict) -> tuple[str | None, str | None]:
     s = state.get("session") or {}
     return s.get("session_id"), s.get("user_id")
+
+
+def _names_other_client(text: str, others: dict[str, str]) -> bool:
+    low = text.lower()
+    return any(re.search(rf"\b{re.escape(label.lower())}\b", low) for cid, name in others.items() for label in (cid, name))
+
+
+def _guard_reason(fact: str, state: dict) -> str | None:
+    """Memory proposals pass the same input guardrails as messages: a fact that tries to change the
+    agent's rules, names another client account or holds commercial terms is never offered."""
+    decision = classify(fact, _session(state))
+    return f"guardrail:{decision.guardrail}" if decision.blocked else None
 
 
 @traced("memory_gate")
@@ -277,7 +416,7 @@ def memory_gate(state: dict):
     Whatever the outcome, the proposal is closed: approve/edit -> write + audit, anything else ->
     discarded + audit. A message that is only the decision ends the turn here; the rest of a
     message ("yes. what's ticket 12?") continues as a normal question."""
-    session_id, user_id = _session(state)
+    session_id, user_id = _ids(state)
     store, audit = runtime.store(), runtime.audit()
     pending = store.get_pending(session_id) if session_id else None
     if not pending:
@@ -297,7 +436,7 @@ def memory_gate(state: dict):
     note = _NOTES[d.label].format(fact=d.edited_fact or pending.proposal.fact)
     if d.label in ("approve", "edit"):
         fact = d.edited_fact or pending.proposal.fact
-        refused = policy.forbidden_reason(fact) or (None if user_id else "no_identified_user")
+        refused = memory_policy.forbidden_reason(fact) or (None if user_id else "no_identified_user")
         if refused:
             audit.record("write_refused", **base, final_fact=fact, written=False, reason=refused)
             note = (f"I can't store that: it breaks Nexova's memory rules ({refused.replace('_', ' ')}). "
@@ -330,10 +469,13 @@ def memory_gate(state: dict):
 
 @traced("recall_memory")
 def recall_memory(state: dict):
-    """Explicit READ through the memory interface: approved facts relevant to this question."""
+    """Explicit READ through the memory interface: approved facts relevant to this question,
+    minus any that name a client account other than the one this session serves."""
     store = runtime.store()
+    others = _session(state).other_clients()
     try:
-        hits = store.read(state["question"])
+        hits = [m for m in store.read(state["question"])
+                if not _names_other_client(m.fact + " " + (m.client or ""), others)]   # never another account
         store.touch([m.memory_id for m in hits])
     except Exception as exc:  # memory outage must not cost the support agent the answer
         return ({"memories": []}, f"memory store unavailable: {type(exc).__name__}", {"used": []})
@@ -349,19 +491,22 @@ def propose_memory(state: dict):
     answer = state.get("answer")
     if answer is None:
         return {}, "no answer to finalize", {}
-    session_id, user_id = _session(state)
+    session_id, user_id = _ids(state)
     store, audit = runtime.store(), runtime.audit()
-    offered, outcome = None, "nothing to remember"
+    offered, outcome, events = None, "nothing to remember", []
     raw = state.get("memory_proposal")
     if raw:
         p = MemoryProposal.model_validate(raw)
         base = dict(session_id=session_id, user_id=user_id, kind=p.kind, proposed_fact=p.fact,
                     origin_message=state["question"])
         existing = store.get_by_key(p.topic_key)
-        reason = policy.validate_proposal(p, state["question"])
+        reason = memory_policy.validate_proposal(p, state["question"]) or _guard_reason(p.fact, state)
         if reason:
             audit.record("blocked_by_policy", **base, written=False, reason=reason)
             outcome = f"proposal blocked by BRIEFING policy: {reason}"
+            events.append({"guardrail": "memory_proposal_blocked",
+                           "failure_type": "security" if reason.startswith(("guardrail:", "instruction")) else "content",
+                           "action": "block", "detail": reason, "message_preview": p.fact})
         elif state.get("memory_resolved"):
             outcome = "not offered: a proposal was already decided in this turn (one per turn)"
         elif not user_id:
@@ -393,16 +538,22 @@ def propose_memory(state: dict):
     if note:
         decision = (state.get("memory_decision") or {}).get("label")
         answer = f"{answer}\n\n{note}" if decision in (None, "unclear") else f"{note}\n\n{answer}"
-    return {"answer": answer}, outcome, {"offered": offered, "outcome": outcome}
+    return {"answer": answer, "guardrail_events": events}, outcome, {"offered": offered, "outcome": outcome}
 
 
 # --------------------------------------------------------------------------- routing
 def route_after_receive(state: dict) -> str:
-    return "end" if state.get("error") else "memory_gate"
+    return "end" if state.get("error") else "input_guard"
+
+
+def route_after_input_guard(state: dict) -> str:
+    return "end" if (state.get("guard") or {}).get("verdict") == "block" else "memory_gate"
 
 
 def route_after_memory_gate(state: dict) -> str:
-    return "end" if state.get("route") == "memory_decision" else "recall_memory"
+    if state.get("route") == "memory_decision":
+        return "output_guard"            # the message only answered the proposal
+    return "casual_answer" if (state.get("guard") or {}).get("verdict") == "casual" else "recall_memory"
 
 
 def route_after_intent(state: dict) -> str:
@@ -427,6 +578,6 @@ def route_after_retrieve(state: dict) -> str:
     # Corrections are often NOT in the knowledge base (that is why they are corrections), so a
     # statement that looks like one, or a question an approved memory can answer, still reaches
     # the model; anything else without sources gets the honest fixed answer.
-    if state.get("context") or state.get("memories") or policy.looks_like_memory_candidate(state["question"]):
+    if state.get("context") or state.get("memories") or memory_policy.looks_like_memory_candidate(state["question"]):
         return "generate"
     return "no_context"

@@ -2,13 +2,18 @@
 
 POST /agent/query          run the compiled graph, return {answer, trace_id, session_id}
 GET  /agent/traces         most recent run traces
-GET  /agent/traces/{id}    one run's trace: node order, each node's output, checkpoints, memory
+GET  /agent/traces/{id}    one run's trace: node order, each node's output, checkpoints, guardrail events
+GET  /agent/guardrails/summary[?session_id=...]
+                           how many times each guardrail fired (per failure type / guardrail / action)
 GET  /agent/memory         approved memories (read-only view of the memory store)
-GET  /agent/memory/audit   audit trail of every proposal and decision [?session_id=]
+GET  /agent/memory/audit   audit trail of every memory proposal and decision [?session_id=]
 
-Memory (Milestone 8 Part 1): reuse the returned `session_id` on the next request so the agent
-can classify the answer to its memory proposal. `X-Nexova-User-Id` identifies the support agent
-(set by the backoffice after login); without it the agent answers but never offers to remember.
+Sessions (Milestone 8 Part 2): each request runs for ONE client account. `client_id` comes from the
+X-Nexova-Client-Id header (set by the authenticating gateway / widget backend, never typed by the
+end customer); unknown accounts are rejected with 403. Reuse `session_id` across turns so the
+guardrail summary covers the whole conversation, and so the agent can classify the answer to
+its memory proposal. `X-Nexova-User-Id` identifies the internal support agent (Milestone 8
+Part 1): without it the agent answers but never offers to remember anything.
 
 No RAG or agent logic lives here: the router only invokes services/agent/graph.py and maps
 its error codes to HTTP responses. The graph is imported (and so compiled) when this module
@@ -29,6 +34,8 @@ if str(_REPO_ROOT) not in sys.path:
     sys.path.insert(0, str(_REPO_ROOT))
 
 from services.agent.graph import run_agent  # noqa: E402  (compiles the graph)
+from services.agent.harness.observability import session_summary  # noqa: E402
+from services.agent.harness.policy import SupportSession, UnknownClientError, default_client_id  # noqa: E402
 from services.agent.memory import runtime as memory_runtime  # noqa: E402
 from services.agent.tracing import get_trace, list_traces  # noqa: E402
 
@@ -58,15 +65,28 @@ class AgentQueryResponse(BaseModel):
 
 @router.post("/query", response_model=AgentQueryResponse)
 def agent_query(body: AgentQueryRequest,
+                x_nexova_client_id: str | None = Header(None),
                 x_nexova_user_id: str | None = Header(None, max_length=64)) -> AgentQueryResponse:
-    record = run_agent(body.question, session_id=body.session_id, user_id=x_nexova_user_id)
+    try:
+        kwargs = {"session_id": body.session_id} if body.session_id else {}
+        session = SupportSession(client_id=x_nexova_client_id or default_client_id(),
+                                 user_id=x_nexova_user_id, **kwargs)
+    except UnknownClientError:
+        raise HTTPException(status.HTTP_403_FORBIDDEN, "Unknown client account.")
+    record = run_agent(body.question, session=session)
     error = record.get("error")
     if error or not record.get("answer"):
         code, message = _ERRORS.get(error, (status.HTTP_500_INTERNAL_SERVER_ERROR, "The agent failed."))
         logger.warning("agent run %s failed: %s", record["trace_id"], error)
         raise HTTPException(code, f"{message} Check trace {record['trace_id']}.")
     return AgentQueryResponse(answer=record["answer"], trace_id=record["trace_id"],
-                              session_id=record["session_id"])
+                              session_id=session.session_id)
+
+
+@router.get("/guardrails/summary")
+def guardrail_summary(session_id: str | None = Query(None, max_length=64)):
+    """{"security": n, "content": n, "structural": n, "redirects": n, "blocks": n, "by_guardrail": {...}}"""
+    return session_summary(session_id)
 
 
 @router.get("/memory")

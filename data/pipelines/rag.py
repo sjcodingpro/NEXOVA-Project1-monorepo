@@ -120,14 +120,26 @@ def generation_model() -> str:
     return model
 
 
-def _generate(prompt: str) -> str:
-    """One call to the generation (chat) model (unit tests replace this function)."""
+def _chat(system_prompt: str, user_message: str) -> str:
+    """The single chat-model call. System policy and user content always travel in separate
+    roles: nothing from the user or from retrieved text is ever formatted into `system_prompt`."""
     response = _generation_client().chat.completions.create(
         model=generation_model(),
-        messages=[{"role": "system", "content": SYSTEM_PROMPT}, {"role": "user", "content": prompt}],
+        messages=[{"role": "system", "content": system_prompt}, {"role": "user", "content": user_message}],
         temperature=0.2,
     )
     return (response.choices[0].message.content or "").strip()
+
+
+def _generate(prompt: str) -> str:
+    """One call to the generation model with the salesperson prompt (unit tests replace this function)."""
+    return _chat(SYSTEM_PROMPT, prompt)
+
+
+def chat(system_prompt: str, user_message: str) -> str:
+    """Generation with a caller-supplied system prompt. The support agent (services/agent) uses it
+    with its own secure, per-client policy prompt and an already isolated user message."""
+    return _chat(system_prompt, user_message)
 
 
 def generate_answer(question: str, context: list[dict]) -> str:
