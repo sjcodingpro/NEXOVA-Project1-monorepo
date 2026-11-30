@@ -19,6 +19,16 @@ FIXTURES = ROOT / "tests" / "pipelines" / "fixtures" / "agent_traces"
 
 from services.agent.nodes import NO_CONTEXT_ANSWER  # noqa: E402
 
+# Fixtures recorded before agent memory (graph "agent-mcp-v1") have no memory_gate /
+# recall_memory / propose_memory steps. Comparing the order WITHOUT those nodes keeps every eval
+# valid for the old recordings and for re-recorded ones (graph "agent-memory-v1").
+MEMORY_NODES = {"memory_gate", "recall_memory", "propose_memory"}
+GRAPH_VERSIONS = {"agent-mcp-v1", "agent-memory-v1"}
+
+
+def order(record: dict) -> list[str]:
+    return [n for n in record["node_order"] if n not in MEMORY_NODES]
+
 
 def trace(name: str) -> dict:
     path = FIXTURES / f"{name}.json"
@@ -38,7 +48,7 @@ def _numbers(text: str) -> set[str]:
 # ------------------------------------------------------------------ eval 1: node order
 def test_eval_retrieve_runs_before_generation():
     record = trace("pricing_8_week_training")
-    assert record["node_order"] == ["receive_question", "route_intent", "retrieve", "generate"]
+    assert order(record) == ["receive_question", "route_intent", "retrieve", "generate"]
     assert record["error"] is None
     assert [s["order"] for s in record["steps"]] == [1, 2, 3, 4]
 
@@ -61,7 +71,7 @@ def test_eval_pricing_answer_is_grounded_in_the_knowledge_base():
 
 def test_eval_discount_objection_defers_to_approval_and_keeps_22_percent():
     record = trace("objection_discount_15")
-    assert record["node_order"] == ["receive_question", "route_intent", "retrieve", "generate"]
+    assert order(record) == ["receive_question", "route_intent", "retrieve", "generate"]
     chunks = step(record, "retrieve")["output"]["chunks"]
     assert any(c["source_document"] == "objection-handling" for c in chunks)
     answer = record["answer"].lower()
@@ -73,7 +83,7 @@ def test_eval_discount_objection_defers_to_approval_and_keeps_22_percent():
 # ------------------------------------------- eval 3: error path ends without retrieval
 def test_eval_empty_question_ends_before_retrieval():
     record = trace("empty_question")
-    assert record["node_order"] == ["receive_question"]
+    assert order(record) == ["receive_question"]
     assert record["error"] == "empty_question"
     assert record["answer"] is None
 
@@ -81,7 +91,7 @@ def test_eval_empty_question_ends_before_retrieval():
 # ----------------------------------- eval 4: no context -> honest answer, model not called
 def test_eval_off_topic_question_gets_honest_answer_without_generation():
     record = trace("off_topic_weather")
-    assert record["node_order"] == ["receive_question", "route_intent", "retrieve", "no_context"]
+    assert order(record) == ["receive_question", "route_intent", "retrieve", "no_context"]
     assert step(record, "retrieve")["output"]["chunks"] == []
     assert "generate" not in record["node_order"]
     assert record["answer"] == NO_CONTEXT_ANSWER
@@ -129,7 +139,7 @@ def test_eval_policy_question_is_answered_by_the_rag_not_the_tool():
 def test_eval_missing_ticket_gets_honest_fallback_never_a_made_up_status():
     record = trace("ticket_missing_482")
     assert record["tool_outcome"] == "not_found"
-    assert record["node_order"] == ["receive_question", "route_intent", "lookup_ticket",
+    assert order(record) == ["receive_question", "route_intent", "lookup_ticket",
                                     "handle_tool_failure", "synthesize_answer"]
     assert "couldn't find ticket #482" in record["answer"]
     assert not STATUS_WORDS.search(record["answer"])
@@ -139,8 +149,8 @@ def test_eval_mixed_question_runs_tool_then_rag_in_that_order():
     record = trace("ticket_and_policy")
     assert record["route"] == "both"
     assert record["sources_used"] == ["ticket_tool", "rag"]
-    order = record["node_order"]
-    assert order.index("lookup_ticket") < order.index("retrieve") < order.index("synthesize_answer")
+    order_ = order(record)
+    assert order_.index("lookup_ticket") < order_.index("retrieve") < order_.index("synthesize_answer")
     retrieve = step(record, "retrieve")["output"]
     assert "96" not in retrieve["searched"]                    # knowledge base searched without the ticket part
     assert any(c["source_document"] == "objection-handling" for c in retrieve["chunks"])
@@ -154,5 +164,5 @@ def test_eval_mixed_question_runs_tool_then_rag_in_that_order():
                                         ("ticket_and_policy", "get_incident")])
 def test_eval_ticket_lookups_went_through_the_mcp_server(name, tool):
     record = trace(name)
-    assert record["graph_version"] == "agent-mcp-v1"
+    assert record["graph_version"] in GRAPH_VERSIONS
     assert record["tool_via"] == f"mcp:company-tools/{tool}"
