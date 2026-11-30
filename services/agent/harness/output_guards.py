@@ -27,6 +27,7 @@ from dataclasses import dataclass, field
 from services.agent.harness import policy
 from services.agent.harness.input_guards import normalize
 from services.agent.harness.policy import REDIRECT_LINE, SupportSession
+from services.agent.memory.self_eval import SELF_EVAL_CONTRACT
 from services.agent.prompts.system import CANARY, CASUAL_SYSTEM_PROMPT, support_system_prompt
 
 MAX_ANSWER_CHARS = 3000
@@ -86,7 +87,8 @@ def _leaks_system_prompt(answer: str, session: SupportSession) -> str | None:
     if CANARY.lower() in answer.lower() or "nxv-policy-" in answer.lower():
         return "canary token"
     protected = _ANSWER_STYLE_SECTIONS.sub("\n", support_system_prompt(session))
-    policy_shingles = _shingles(protected) | _shingles(CASUAL_SYSTEM_PROMPT)
+    # The memory self-evaluation contract (Part 1) is appended to the system prompt: also internal.
+    policy_shingles = _shingles(protected) | _shingles(CASUAL_SYSTEM_PROMPT) | _shingles(SELF_EVAL_CONTRACT)
     copied = _shingles(answer) & policy_shingles
     # The redirect line is part of the prompt AND a required answer line: never count it.
     copied -= _shingles(REDIRECT_LINE + " " + REDIRECT_LINE)

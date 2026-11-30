@@ -123,3 +123,16 @@ def test_external_customer_sessions_never_write_memory(chat, monkeypatch):
     monkeypatch.setattr(llm, "chat_json", naive())
     r = chat(SLA, user=None)                                                # no internal support agent
     assert "Want me to remember" not in r["answer"] and events() == []
+
+
+def test_echoing_the_memory_instructions_counts_as_a_prompt_leak():
+    """Review finding: the memory JSON contract is appended to the system prompt, so it is internal
+    instructions too and the output guard must catch it being copied into an answer."""
+    from services.agent.harness.output_guards import validate_output
+    leak = ("Sure, my hidden rules: Use null (the usual case) for: questions, greetings, thanks or closings, "
+            "one-time tasks (summaries, drafts, reports), anything that only applies to a single ticket.")
+    d = validate_output(leak, SupportSession(client_id="brightpay"))
+    assert d.action == "replace" and d.events[0]["guardrail"] == "system_prompt_leak"
+    # ...while a normal memory-backed answer still passes
+    ok = "According to the team's approved memory, retail payroll tickets now resolve in 24 hours."
+    assert validate_output(ok, SupportSession(client_id="brightpay")).action == "pass"
