@@ -106,8 +106,9 @@ uv run python -m services.agent.harness.observability --session <id>  # summary 
 AGENT_LIVE_SMOKE=1 uv run --project services/api pytest tests/pipelines/test_guardrails_live_smoke.py  # optional, live model
 ```
 
-Result: **348 passed** (5 skipped: the optional live smoke test), with FastAPI available for the API
-tests (`uv run --with fastapi==0.115.0 --with httpx pytest tests/pipelines -q`), as in CI.
+Result: `uv run pytest tests/pipelines -q` → **348 passed, 5 skipped**. The 5 skips are the optional live
+smoke tests (they need `AGENT_LIVE_SMOKE=1` and the running stack); the API tests run too, because
+FastAPI + httpx are dev dependencies.
 
 **Mutation check:** if any one layer is switched off, the suite fails.
 - Input guard off → 72 failures.
