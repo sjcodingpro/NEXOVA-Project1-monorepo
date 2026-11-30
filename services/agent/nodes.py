@@ -68,14 +68,24 @@ def _support_answer(question: str, state: dict) -> str:
                              build_user_message(question, state.get("wrapped_sources") or []))
 
 
+def _structural_block(guardrail: str, detail: str, text: str) -> dict:
+    return {"guardrail": guardrail, "failure_type": "structural", "action": "block",
+            "detail": detail, "message_preview": text}
+
+
 @traced("receive_question")
 def receive_question(state: dict):
     question = re.sub(r"\s+", " ", state.get("question") or "").strip()
     if not question:
-        return ({"question": "", "error": "empty_question"},
+        return ({"question": "", "error": "empty_question",
+                 "guardrail_events": [_structural_block("empty_question", "empty message", "")]},
                 "rejected: the question is empty", {"error": "empty_question"})
     if len(question) > MAX_QUESTION_CHARS:
-        return ({"question": question[:MAX_QUESTION_CHARS], "error": "question_too_long"},
+        # Very long inputs are a classic way to bury an injection: structural block, logged.
+        return ({"question": question[:MAX_QUESTION_CHARS], "error": "question_too_long",
+                 "guardrail_events": [_structural_block("question_too_long",
+                                                        f"{len(question)} characters (max {MAX_QUESTION_CHARS})",
+                                                        question)]},
                 f"rejected: {len(question)} characters (max {MAX_QUESTION_CHARS})",
                 {"error": "question_too_long"})
     return ({"question": question, "error": None},

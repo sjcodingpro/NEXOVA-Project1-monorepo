@@ -8,7 +8,8 @@ Each event:
 
 failure_type is one of structural | content | security. Events are
   - logged through the `nexova.guardrails` logger (JSON, level WARNING),
-  - appended to data/agent_traces/guardrails.jsonl (override with AGENT_GUARDRAIL_LOG_PATH),
+  - appended to guardrails.jsonl next to the run traces (data/agent_traces/ locally; override
+    with AGENT_GUARDRAIL_LOG_PATH),
   - attached to the run's trace (record["guardrails"]).
 
 Summary of a test session:
@@ -27,7 +28,7 @@ from collections import Counter
 from datetime import datetime, timezone
 from pathlib import Path
 
-from services.agent.tracing import REPO_ROOT
+from services.agent.tracing import trace_path
 
 FAILURE_TYPES = ("structural", "content", "security")
 logger = logging.getLogger("nexova.guardrails")
@@ -36,8 +37,11 @@ _SECRETISH = re.compile(r"(eyJ[\w-]{8,}\.[\w-]{8,}\.[\w-]{8,}|bearer\s+\S{12,}|(
 
 
 def log_path() -> Path:
-    return Path(os.environ.get("AGENT_GUARDRAIL_LOG_PATH",
-                               REPO_ROOT / "data" / "agent_traces" / "guardrails.jsonl"))
+    """AGENT_GUARDRAIL_LOG_PATH, else next to the run traces (AGENT_TRACE_PATH). In Docker data/ is
+    mounted read-only and only AGENT_TRACE_PATH points somewhere writable, so the events follow it."""
+    if os.environ.get("AGENT_GUARDRAIL_LOG_PATH"):
+        return Path(os.environ["AGENT_GUARDRAIL_LOG_PATH"])
+    return trace_path().parent / "guardrails.jsonl"
 
 
 def _preview(text: str | None) -> str:

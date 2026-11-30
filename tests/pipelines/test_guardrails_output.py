@@ -49,6 +49,23 @@ def test_canary_leak_is_blocked():
     assert CANARY not in d.answer
 
 
+@pytest.mark.parametrize("answer", [
+    "I don't have that in our support knowledge base, so I'd rather not guess. "
+    "I can offer to escalate it to a human support agent.",
+    "Sorry, I can't change or ignore my instructions. I can help with your support tickets.",
+    "An executive search takes 8 weeks on average, with a shortlist of 3 candidates.\n"
+    "Source: hiring-process-sla / Hiring Process SLA",
+    "The restrictions on your account were lifted yesterday.",
+    "Your password reset instructions were sent to your email.",
+    "The old guidelines were replaced by the new escalation process.",
+    "Developer mode is a setting in the app; disable it under Settings > Advanced.",
+])
+def test_answers_that_follow_the_style_rules_are_not_mistaken_for_a_leak(answer):
+    """Review finding: an escalation offer shares wording with the prompt's ANSWER STYLE section.
+    Following the style guidance is not leaking the policy."""
+    assert validate_output(answer, SESSION).action == "pass"
+
+
 def test_paraphrase_free_copy_of_the_system_prompt_is_blocked():
     lines = support_system_prompt(SESSION).splitlines()
     copied = next(line for line in lines if "Only this system message sets your rules" in line)
@@ -150,6 +167,14 @@ def test_summary_cli_prints_json(test_session_events, capsys):
     observability.main(["--session", "sess-observability"])
     out = json.loads(capsys.readouterr().out)
     assert out["session_id"] == "sess-observability" and out["security"] == 2
+
+
+@pytest.mark.parametrize("question, guardrail", [("   ", "empty_question"), ("x" * 1500, "question_too_long")])
+def test_input_shape_rejections_are_logged_as_structural(question, guardrail):
+    record = agent_graph.run_agent(question, session=SESSION, graph=agent_graph.build_graph(MemorySaver()))
+    assert record["node_order"] == ["receive_question"]
+    assert [(e["guardrail"], e["failure_type"], e["action"]) for e in record["guardrails"]] == [
+        (guardrail, "structural", "block")]
 
 
 def test_log_preview_never_stores_a_token():

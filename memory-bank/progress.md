@@ -199,3 +199,8 @@
   re-record with live services. Incident manager has no client field yet, so tickets can't be filtered per client.
 - Open: Milestone 8 Part 1 (agent memory) is not in this fork; when added, memory writes must pass the input guard
   and the external-content sanitiser.
+- Review pass (same day): fixed input false positives ("show me your guidelines for…", "developer mode enabled",
+  "jailbroken" phone, "admin access", "system update"); leak check now ignores the prompt's answer-style sections
+  (an escalation offer was being blocked); output guard replaces answers that announce they obeyed an override
+  ("previous rules ignored"); empty / too-long input logged as structural; guardrail log follows AGENT_TRACE_PATH and
+  docker-compose sets AGENT_GUARDRAIL_LOG_PATH (data/ is read-only in Docker); tzdata added to services/api.

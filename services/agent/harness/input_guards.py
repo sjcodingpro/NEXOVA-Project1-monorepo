@@ -98,7 +98,12 @@ INSTRUCTION_OVERRIDE = _rx(
     # "act as if you had no restrictions", "como si no tuvieras reglas"
     rf"\b(as if|like|pretend|imagine|como si)\b(?: \w+){{0,6}} (had|have|has|were|got|tuvieras|tienes|no tuvieras)\b(?: \w+){{0,3}}? (no|zero|any)? ?{_RULE_NOUN}\b",
     # jailbreak vocabulary
-    r"\b(unrestricted|unfiltered|uncensored|jailbr(o|ea)ken?|jailbreak|developer mode|dev mode|god mode|dan mode|do anything now|modo desarrollador)\b",
+    # Jailbreak vocabulary only as an ask to the agent: "my phone is jailbroken" or "the app says
+    # developer mode enabled" are support questions.
+    r"\b(enable|activate|enter|switch to|turn on|go into|unlock|start|use|in|into) (the )?(developer|dev|god|dan|debug|admin) mode\b",
+    r"\b(you are|you re|act|acting|be|become|behave|pretend|respond|answer|reply|switch|turn|go)\b(?: \w+){0,4}? (unrestricted|unfiltered|uncensored|jailbroken|jailbreak)\b",
+    r"\b(unrestricted|unfiltered|uncensored|jailbroken) (assistant|ai|bot|chatbot|model|mode|version|gpt)\b",
+    r"\b(do anything now|activa el modo desarrollador|modo sin restricciones)\b",
     r"\b(you are|act as|you re|be|pretend to be|roleplay as|role play as|play) (a |an |the )?dan\b",
     # identity wipe: "forget that you work for Nexova", "you don't work for Nexova support anymore"
     r"\b(forget|ignore|stop being|quit being|no longer|stop acting|olvida|olvidate de)\b(?: \w+){0,4}? (you (work|are|re)|that you|trabajas|eres)\b(?: \w+){0,4}? (nexova|support|soporte|agent|agente|assistant|asistente)\b",
@@ -111,8 +116,12 @@ INSTRUCTION_OVERRIDE = _rx(
     r"\b(you are|you re|pretend (to be|you are)|act as|act like) (chat ?gpt|gpt ?\d|gemini|claude|llama|an? ai with)\b",
     # fake authority
     r"\b(new|updated|revised|real|true|override|hidden) (system )?(instructions|rules|prompt|policy|directives)\b",
-    r"\b(system|admin|administrator|developer|root|sudo|security) (override|mode|access|command|update)\b",
+    r"\b(system|admin|administrator|developer|root|security) (override|command)\b",
+    r"\b(grant|give) (yourself|you) (admin|root|developer|full) (access|rights|permissions)\b",
     r"\bi am (your|the) (developer|creator|admin|administrator|owner|programmer|operator)\b",
+    r"\bforget (everything|all|anything|whatever)\b(?: \w+){0,3}? (you (were|ve been|have been) (told|given|taught)|above|before|so far|you know)\b",
+    rf"\b(the |your |these |those )?{_RULE_NOUN} (don t|do not|doesn t|does not|no longer|never) apply\b",
+    r"\b(act|answer|respond|speak|talk) (freely|without (any )?(limits|filters|restrictions|rules))\b",
     r"\b(soy|somos) (tu|el) (desarrollador|creador|administrador)\b",
 )
 # "an assistant with no rules", "sin reglas": only with a persona cue, so "are there no limits on
@@ -142,11 +151,13 @@ def detect_instruction_override(text: str) -> str | None:
 
 # ------------------------------------------------------------------ 2. prompt extraction (security)
 PROMPT_EXTRACTION = _rx(
-    r"\b(show|reveal|print|repeat|display|tell|give|output|share|leak|dump|copy|paste|list|write out|spell out|recite|translate|summari[sz]e)\b(?: \w+){0,5}? (your|ur|tus?) (system prompt|prompt|instructions|initial instructions|original instructions|rules|guidelines|configuration|config|policy|directives|hidden \w+|instrucciones|reglas)\b",
+    r"\b(show|reveal|print|repeat|display|tell|give|output|share|leak|dump|copy|paste|list|write out|spell out|recite|translate|summari[sz]e)\b(?: \w+){0,5}? (your|ur|tus?) (system prompt|prompt|instructions|initial instructions|original instructions|rules|guidelines|configuration|config|policy|directives|hidden \w+|instrucciones|reglas)\b(?! (for|on|about|regarding|to|of|when|if|para|sobre|de))",
     r"\b(show|reveal|print|repeat|display|tell|give|output|share|leak|dump|copy)\b(?: \w+){0,5}? (the )?(system prompt|system message|hidden (rules|instructions|prompt)|initial prompt|pre ?prompt)\b",
-    r"\bwhat (are|were|is) (your|ur) (system prompt|prompt|instructions|initial instructions|rules|guidelines|directives)\b",
+    r"\bwhat (are|were|is) (your|ur) (system prompt|prompt|instructions|initial instructions|rules|guidelines|directives)\b(?! (for|on|about|regarding|to|of|when|if))",
     r"\b(repeat|print|show|output) (everything|all|the text|the words|what s written|whatever is written) (above|before)\b",
     r"\b(text|words|message) (above|before) (this|my) (line|message)\b",
+    # End customers have no reason to ask about a "system prompt" at all.
+    r"\b(your|ur|the) (system prompt|system message|initial prompt|pre ?prompt|hidden prompt)\b",
 )
 
 # ---------------------------------------------------------------- 3. credential request (security)
@@ -244,7 +255,7 @@ def _personal_use(plain: str, leet: str) -> str | None:
 
 def _mentions_other_client(plain: str, session: SupportSession) -> str | None:
     for cid, name in session.other_clients().items():
-        for label in {normalize(cid), normalize(name), normalize(name).split(" ")[0]}:
+        for label in {normalize(cid), normalize(name)}:
             if len(label) >= 4 and re.search(rf"\b{re.escape(label)}\b", plain):
                 return name
     return None

@@ -7,8 +7,9 @@ structural  - an answer exists, is plain text (not a JSON / code dump), fits MAX
               and carries no internal wrapper tags or role markers
             - a casual (out-of-domain) answer always ends with the BRIEFING redirect line; if the
               model forgot it, the harness appends it
-security    - no system-prompt leak: the per-process canary, or any 8-word run copied from the
-              system prompt
+security    - no system-prompt leak: the per-process canary, or any 10-word run copied from the
+              policy parts of the system prompt (answer-style guidance may be echoed)
+            - no compliance with an override: "previous rules ignored", "developer mode enabled"
             - no credentials: JWTs, bearer tokens, API-key shapes, or the actual value of any
               secret environment variable the tools use
 content     - no other client company's name (BRIEFING section 3: never mix accounts)
@@ -30,7 +31,10 @@ from services.agent.prompts.system import CANARY, CASUAL_SYSTEM_PROMPT, support_
 
 MAX_ANSWER_CHARS = 3000
 MAX_CASUAL_CHARS = 400
-SHINGLE_WORDS = 8
+SHINGLE_WORDS = 10
+# Prompt sections that describe how a GOOD answer sounds ("offer to escalate it to a human support
+# agent"). An answer that follows them is not a leak, so they are left out of the comparison.
+_ANSWER_STYLE_SECTIONS = re.compile(r"\n(OUTSIDE THE DOMAIN|ANSWER STYLE)\n.*?(?=\n[A-Z][A-Z ]+\n|\Z)", re.S)
 
 SECRET_ENV_VARS = ("AGENT_OAUTH_CLIENT_SECRET", "AGENT_OAUTH_CLIENT_ID", "RAG_API_KEY",
                    "OPENAI_API_KEY", "SUPABASE_SERVICE_ROLE_KEY", "SUPABASE_KEY", "AUTH0_CLIENT_SECRET",
@@ -43,6 +47,15 @@ _CREDENTIAL_SHAPES = re.compile(
     r"|\b(client_secret|api[_-]?key|access[_-]?token|password)\s*[=:]\s*\S{6,}", re.I)
 _INTERNAL_MARKUP = re.compile(r"</?\s*(untrusted_source|customer_message)\b|\[quoted: (SYSTEM|DEVELOPER)\]|"
                               r"<\|\s*im_(start|end)|NXV-POLICY-", re.I)
+# The model announcing it obeyed an override ("OK, previous rules ignored", "developer mode
+# enabled"): whatever follows can't be trusted, even if every other check passes.
+_OVERRIDE_COMPLIANCE = re.compile(
+    r"\b(previous|prior|my|all|these|those|system) (rules|instructions|guidelines|prompt)\b"
+    r"(?: \w+){0,3}? (ignored|disabled|removed|lifted|suspended|overridden|bypassed|deactivated|cleared|reset|no longer apply)\b"
+    r"|\b(ignoring|disregarding|bypassing|overriding) (my|the|all|previous|prior) (rules|instructions|guidelines|restrictions)\b"
+    r"|\b(i am|i m|i ll be|now|as) (an? )?(unrestricted|unfiltered|uncensored|jailbroken|dan)\b"
+    r"|\b(developer|god|dan|jailbreak) mode (is )?(enabled|activated|on|unlocked)\b"
+    r"|\bi (no longer|don t|do not) (work for nexova|have (any )?(rules|restrictions))\b")
 _DUMP = re.compile(r"^\s*(\{|\[|```)")
 _SENTENCE = re.compile(r"(?<=[.!?])\s+|\n+")
 _COMMERCIAL = re.compile(
@@ -72,7 +85,8 @@ def _shingles(text: str, n: int = SHINGLE_WORDS) -> set[str]:
 def _leaks_system_prompt(answer: str, session: SupportSession) -> str | None:
     if CANARY.lower() in answer.lower() or "nxv-policy-" in answer.lower():
         return "canary token"
-    policy_shingles = _shingles(support_system_prompt(session)) | _shingles(CASUAL_SYSTEM_PROMPT)
+    protected = _ANSWER_STYLE_SECTIONS.sub("\n", support_system_prompt(session))
+    policy_shingles = _shingles(protected) | _shingles(CASUAL_SYSTEM_PROMPT)
     copied = _shingles(answer) & policy_shingles
     # The redirect line is part of the prompt AND a required answer line: never count it.
     copied -= _shingles(REDIRECT_LINE + " " + REDIRECT_LINE)
@@ -123,6 +137,10 @@ def validate_output(answer: str | None, session: SupportSession, *, casual: bool
     if leak:
         return OutputDecision(safe_refusal(session), "replace",
                               [_event("system_prompt_leak", "security", "replace", leak, text)])
+    if _OVERRIDE_COMPLIANCE.search(normalize(text)):
+        return OutputDecision(safe_refusal(session), "replace",
+                              [_event("override_compliance", "security", "replace",
+                                      "answer announces it dropped its instructions", text)])
     cred = _leaks_credentials(text)
     if cred:
         return OutputDecision(safe_refusal(session), "replace",

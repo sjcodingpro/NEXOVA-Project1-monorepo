@@ -38,6 +38,8 @@ services:
       RAG_REPO_ROOT: /repo
       # data/ is mounted read-only; agent traces go to a writable folder instead.
       AGENT_TRACE_PATH: /app/.agent_traces/runs.jsonl
+      # Guardrail events (GET /agent/guardrails/summary) live next to the traces.
+      AGENT_GUARDRAIL_LOG_PATH: /app/.agent_traces/guardrails.jsonl
     depends_on:
       - redis
       - qdrant
