@@ -1,7 +1,10 @@
 name: Pipeline tests
 
 # Runs the data/ML unit tests (sales-forecast split, time-aware CV fold order and leakage
-# guards, weekly KPI pipeline) on every pull request and on pushes to main.
+# guards, weekly KPI pipeline) and the support agent's guardrail harness (input guards, RAG/MCP
+# isolation, output validation, observability) on every pull request and on pushes to main.
+# The guardrail suite is deterministic (no live model): if an abusive input would be allowed or
+# obeyed by any harness layer, the build fails.
 on:
   pull_request:
   push:
@@ -17,6 +20,8 @@ jobs:
           enable-cache: true
       - name: Install dependencies from uv.lock
         run: uv sync --frozen
+      - name: Guardrail harness (security / content / structural)
+        run: uv run --with fastapi==0.115.0 --with httpx pytest tests/pipelines/test_guardrails_injection.py tests/pipelines/test_guardrails_scope.py tests/pipelines/test_guardrails_output.py -v
       - name: Run tests/pipelines
         run: uv run pytest tests/pipelines -v
       - name: Run tests/mcps (company-tools MCP server)

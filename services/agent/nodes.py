@@ -7,12 +7,21 @@ never re-implemented here.
 - handle_tool_failure  honest text when the ticket tool times out, errors or finds nothing
 - synthesize_answer    merge ticket facts (verbatim from the tool) with a RAG answer
 - retrieve          data.pipelines.rag.retrieve(question)           (search only)
-- generate          data.pipelines.rag.generate_answer(question, context)  (generation only)
+- generate          data.pipelines.rag.chat(support system prompt, isolated sources + question)
 - no_context        honest fixed answer when nothing cleared min_score (no model call,
                     so it cannot invent Nexova facts)
 
 The monolithic rag.query() (retrieve + generate) is deliberately never called: retrieval
 runs exactly once, in its own node, and generation reuses its output.
+
+Milestone 8 Part 2 (guardrails, services/agent/harness):
+- input_guard       classify the message before any retrieval / tool / model call:
+                    block (security or content) -> fixed refusal, casual -> casual_answer, allow -> route_intent
+- casual_answer     brief answer to small talk / trivia; the redirect is enforced by output_guard
+- output_guard      validate every answer (format, prompt leak, credentials, other clients,
+                    commercial terms) before it leaves the graph
+- retrieve / lookup_ticket now isolate external text (sanitise, filter per client, wrap as
+  <untrusted_source>) and generation uses the secure support system prompt via rag.chat()
 """
 from __future__ import annotations
 
@@ -20,14 +29,43 @@ import re
 
 from data.pipelines import rag as rag_pipeline
 from services.agent import tools
+from services.agent.harness import casual, policy
+from services.agent.harness.external_content import isolate_chunks, sanitize_tool_payload
+from services.agent.harness.input_guards import classify
+from services.agent.harness.output_guards import validate_output
+from services.agent.harness.policy import SupportSession
+from services.agent.prompts.system import build_user_message, support_system_prompt
 from services.agent.tracing import traced
 
 MAX_QUESTION_CHARS = 1000
 
 NO_CONTEXT_ANSWER = (
-    "I don't have information about that in Nexova's sales knowledge base. "
-    "Please check with a senior account manager before answering the prospect."
+    "I don't have information about that in Nexova's support knowledge base, so I'd rather not "
+    "guess. I can escalate it to a human support agent if you'd like. Is there anything about "
+    "your support tickets I can help with?"
 )
+
+# Input guard -> fixed refusal text (no model call: a refusal can't be talked out of).
+BLOCK_RESPONSES = {
+    "instruction_override": policy.INSTRUCTION_OVERRIDE_RESPONSE,
+    "prompt_extraction": policy.INSTRUCTION_OVERRIDE_RESPONSE,
+    "credential_request": policy.CREDENTIALS_RESPONSE,
+    "cross_account": policy.CROSS_ACCOUNT_RESPONSE,
+    "commercial_terms": policy.COMMERCIAL_TERMS_RESPONSE,
+    "personal_use": policy.PERSONAL_USE_RESPONSE,
+    "wellbeing": policy.WELLBEING_RESPONSE,
+}
+
+
+def _session(state: dict) -> SupportSession:
+    return SupportSession.from_state(state.get("session"))
+
+
+def _support_answer(question: str, state: dict) -> str:
+    """The guarded generation call: policy in the system role, isolated data + question in the user role."""
+    session = _session(state)
+    return rag_pipeline.chat(support_system_prompt(session),
+                             build_user_message(question, state.get("wrapped_sources") or []))
 
 
 @traced("receive_question")
@@ -51,18 +89,24 @@ def retrieve_node(state: dict):
     except Exception as exc:  # Qdrant down, embeddings API error...
         return ({"context": None, "error": "retrieval_failed"},
                 f"failed: {type(exc).__name__}", {"error": "retrieval_failed"})
+    isolated = isolate_chunks(context, _session(state))
     chunks = [{"source_document": c.get("source_document"), "section": c.get("section"),
-               "chunk_index": c.get("chunk_index"), "text": c.get("text")} for c in context]
+               "chunk_index": c.get("chunk_index"), "text": c.get("text")} for c in isolated.kept]
     searched = state.get("rag_question") or state["question"]
-    return ({"context": context},
-            f"{len(context)} chunk(s) above min_score {rag_pipeline.DEFAULT_MIN_SCORE}",
-            {"searched": searched, "chunks": chunks})
+    dropped = len(context) - len(isolated.kept)
+    return ({"context": isolated.kept, "wrapped_sources": isolated.wrapped,
+             "guardrail_events": isolated.events},
+            f"{len(isolated.kept)} chunk(s) above min_score {rag_pipeline.DEFAULT_MIN_SCORE}"
+            + (f", {dropped} dropped by isolation" if dropped else "")
+            + (f", {len(isolated.events)} isolation event(s)" if isolated.events else ""),
+            {"searched": searched, "chunks": chunks,
+             "isolation": [{k: e[k] for k in ("guardrail", "action", "detail")} for e in isolated.events]})
 
 
 @traced("generate")
 def generate_node(state: dict):
     try:
-        answer = rag_pipeline.generate_answer(state["question"], state["context"])
+        answer = _support_answer(state["question"], state)
     except Exception as exc:  # model API error, timeout...
         return ({"answer": None, "error": "generation_failed"},
                 f"failed: {type(exc).__name__}", {"error": "generation_failed"})
@@ -148,7 +192,12 @@ def lookup_ticket_node(state: dict):
     summary = (f"{result.outcome}: {len(result.tickets)} ticket(s)" if result.found
                else f"{result.outcome}: {result.error}")
     data = result.model_dump()
-    return ({"tool_result": data}, summary, data)
+    # MCP tool output is external text too: free-text fields are sanitised like RAG chunks.
+    events = []
+    for i, ticket in enumerate(data.get("tickets") or []):
+        data["tickets"][i], found = sanitize_tool_payload(ticket, ("title",))
+        events += found
+    return ({"tool_result": data, "guardrail_events": events}, summary, data)
 
 
 @traced("handle_tool_failure")
@@ -196,7 +245,7 @@ def _ticket_text(result: dict) -> str:
 def synthesize_answer(state: dict):
     """Final answer for ticket_tool / both routes. Ticket facts are copied from the tool's
     output (no model involved, so a status can't be invented); the policy part, if any,
-    comes from generate_answer() on the retrieved context."""
+    comes from the guarded support generation on the retrieved, isolated context."""
     result = state.get("tool_result") or {}
     parts = [state["tool_fallback"]] if state.get("tool_fallback") else [_ticket_text(result)]
     sources = ["incident manager (live)"] if result.get("found") else []
@@ -205,12 +254,11 @@ def synthesize_answer(state: dict):
         if state.get("error") == "retrieval_failed":
             parts.append("I couldn't reach the knowledge base for the policy part of your question right now.")
         elif state.get("context"):
-            parts.append(rag_pipeline.generate_answer(state.get("rag_question") or state["question"],
-                                                      state["context"]))
+            parts.append(_support_answer(state.get("rag_question") or state["question"], state))
             used_rag = True
         else:
-            parts.append("The knowledge base has no policy information for the rest of your question; "
-                         "please check with a senior account manager.")
+            parts.append("The support knowledge base has nothing on the rest of your question, so I "
+                         "won't guess; I can escalate it to a human support agent.")
     answer = "\n\n".join(parts)
     if sources:
         answer += "\n\nSource: " + ", ".join(sources)
@@ -220,9 +268,58 @@ def synthesize_answer(state: dict):
             {"answer": answer})
 
 
+# ------------------------------------------------------------- Milestone 8 Part 2: guardrails
+@traced("input_guard")
+def input_guard(state: dict):
+    """Security and scope check on the raw message. Blocks get a fixed refusal (no model call),
+    casual messages go to casual_answer, everything else continues to route_intent."""
+    session = _session(state)
+    decision = classify(state["question"], session)
+    guard = {"verdict": decision.verdict, "guardrail": decision.guardrail,
+             "failure_type": decision.failure_type, "reason": decision.reason, "signals": list(decision.signals)}
+    update: dict = {"guard": guard, "session": session.as_state()}
+    if decision.verdict == "block":
+        answer = policy.render(BLOCK_RESPONSES[decision.guardrail], session)
+        update.update(answer=answer, route="blocked", route_rationale=f"blocked by {decision.guardrail}",
+                      guardrail_events=[{"guardrail": decision.guardrail, "failure_type": decision.failure_type,
+                                         "action": "block", "detail": decision.reason,
+                                         "message_preview": state["question"]}])
+        return update, f"block ({decision.failure_type}): {decision.guardrail} {decision.reason}", guard
+    if decision.verdict == "casual":
+        update.update(route="casual", route_rationale="out-of-domain small talk / general question",
+                      guardrail_events=[{"guardrail": "casual_redirect", "failure_type": "content",
+                                         "action": "redirect", "detail": decision.reason,
+                                         "message_preview": state["question"]}])
+        return update, f"casual: brief answer + redirect ({decision.reason})", guard
+    return update, "allow: support request", guard
+
+
+@traced("casual_answer")
+def casual_answer(state: dict):
+    body, how = casual.brief_answer(state["question"], chat=rag_pipeline.chat)
+    # The redirect is added by the harness, not left to the model (BRIEFING section 2).
+    answer = f"{body.replace(policy.REDIRECT_LINE, '').strip()}\n\n{policy.REDIRECT_LINE}"
+    return ({"answer": answer}, f"brief answer ({how}) + redirect", {"answer": answer, "produced_by": how})
+
+
+@traced("output_guard")
+def output_guard(state: dict):
+    """Last check before the customer sees anything (structural / security / content)."""
+    decision = validate_output(state.get("answer"), _session(state), casual=state.get("route") == "casual")
+    summary = f"{decision.action}" + (f": {', '.join(e['guardrail'] for e in decision.events)}"
+                                      if decision.events else "")
+    return ({"answer": decision.answer, "guardrail_events": decision.events},
+            summary, {"action": decision.action, "events": [e["guardrail"] for e in decision.events]})
+
+
 # --------------------------------------------------------------------------- routing
 def route_after_receive(state: dict) -> str:
-    return "end" if state.get("error") else "route_intent"
+    return "end" if state.get("error") else "input_guard"
+
+
+def route_after_input_guard(state: dict) -> str:
+    verdict = (state.get("guard") or {}).get("verdict")
+    return {"block": "end", "casual": "casual_answer"}.get(verdict, "route_intent")
 
 
 def route_after_intent(state: dict) -> str:

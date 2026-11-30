@@ -1,8 +1,15 @@
 """Sales support agent endpoints (LangGraph, Support Agent Part 1).
 
-POST /agent/query          run the compiled graph, return {answer, trace_id}
+POST /agent/query          run the compiled graph, return {answer, trace_id, session_id}
 GET  /agent/traces         most recent run traces
-GET  /agent/traces/{id}    one run's trace: node order, each node's output, checkpoints
+GET  /agent/traces/{id}    one run's trace: node order, each node's output, checkpoints, guardrail events
+GET  /agent/guardrails/summary[?session_id=...]
+                           how many times each guardrail fired (per failure type / guardrail / action)
+
+Sessions (Milestone 8 Part 2): each request runs for ONE client account. `client_id` comes from the
+X-Nexova-Client-Id header (set by the authenticating gateway / widget backend, never typed by the
+end customer); unknown accounts are rejected with 403. Reuse `session_id` across turns so the
+guardrail summary covers the whole conversation.
 
 No RAG or agent logic lives here: the router only invokes services/agent/graph.py and maps
 its error codes to HTTP responses. The graph is imported (and so compiled) when this module
@@ -13,7 +20,7 @@ import os
 import sys
 from pathlib import Path
 
-from fastapi import APIRouter, HTTPException, Query, status
+from fastapi import APIRouter, Header, HTTPException, Query, status
 from pydantic import BaseModel, Field
 
 # services/agent and data/ live at the repo root (4 levels up locally; RAG_REPO_ROOT in Docker).
@@ -23,6 +30,8 @@ if str(_REPO_ROOT) not in sys.path:
     sys.path.insert(0, str(_REPO_ROOT))
 
 from services.agent.graph import run_agent  # noqa: E402  (compiles the graph)
+from services.agent.harness.observability import session_summary  # noqa: E402
+from services.agent.harness.policy import SupportSession, UnknownClientError, default_client_id  # noqa: E402
 from services.agent.tracing import get_trace, list_traces  # noqa: E402
 
 router = APIRouter(prefix="/agent", tags=["agent"])
@@ -40,22 +49,37 @@ _ERRORS = {
 class AgentQueryRequest(BaseModel):
     # No min_length: an empty question is routed by the graph itself (receive_question -> END).
     question: str = Field("", max_length=2000)
+    session_id: str | None = Field(None, max_length=64, pattern=r"^[A-Za-z0-9_-]+$")
 
 
 class AgentQueryResponse(BaseModel):
     answer: str
     trace_id: str
+    session_id: str
 
 
 @router.post("/query", response_model=AgentQueryResponse)
-def agent_query(body: AgentQueryRequest) -> AgentQueryResponse:
-    record = run_agent(body.question)
+def agent_query(body: AgentQueryRequest,
+                x_nexova_client_id: str | None = Header(None)) -> AgentQueryResponse:
+    try:
+        kwargs = {"session_id": body.session_id} if body.session_id else {}
+        session = SupportSession(client_id=x_nexova_client_id or default_client_id(), **kwargs)
+    except UnknownClientError:
+        raise HTTPException(status.HTTP_403_FORBIDDEN, "Unknown client account.")
+    record = run_agent(body.question, session=session)
     error = record.get("error")
     if error or not record.get("answer"):
         code, message = _ERRORS.get(error, (status.HTTP_500_INTERNAL_SERVER_ERROR, "The agent failed."))
         logger.warning("agent run %s failed: %s", record["trace_id"], error)
         raise HTTPException(code, f"{message} Check trace {record['trace_id']}.")
-    return AgentQueryResponse(answer=record["answer"], trace_id=record["trace_id"])
+    return AgentQueryResponse(answer=record["answer"], trace_id=record["trace_id"],
+                              session_id=session.session_id)
+
+
+@router.get("/guardrails/summary")
+def guardrail_summary(session_id: str | None = Query(None, max_length=64)):
+    """{"security": n, "content": n, "structural": n, "redirects": n, "blocks": n, "by_guardrail": {...}}"""
+    return session_summary(session_id)
 
 
 @router.get("/traces")

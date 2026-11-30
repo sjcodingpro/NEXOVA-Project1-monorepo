@@ -54,8 +54,10 @@ def stub_rag(monkeypatch, tmp_path):
     monkeypatch.setattr(rag, "retrieve", lambda q: calls.append("retrieve") or [
         {"source_document": "objection-handling", "section": "S", "chunk_index": 0,
          "text": "Nexova offers one additional round of search at no cost."}])
-    monkeypatch.setattr(rag, "generate_answer", lambda q, c: calls.append("generate") or
+    # The agent generates through rag.chat(system_prompt, user_message) since the guardrails.
+    monkeypatch.setattr(rag, "chat", lambda system, user: calls.append("generate") or
                         "We offer one additional round of search at no cost.")
+    monkeypatch.setenv("AGENT_GUARDRAIL_LOG_PATH", str(tmp_path / "guardrails.jsonl"))
     return calls
 
 
@@ -101,8 +103,8 @@ def test_slow_incident_manager_times_out_and_graph_falls_back(monkeypatch, stub_
     record = run("What's the status of ticket 96?")
     assert time.perf_counter() - started < 1.0                       # the graph did not hang
     assert record["tool_outcome"] == "timeout"
-    assert record["node_order"] == ["receive_question", "route_intent", "lookup_ticket",
-                                    "handle_tool_failure", "synthesize_answer"]
+    assert record["node_order"] == ["receive_question", "input_guard", "route_intent", "lookup_ticket",
+                                    "handle_tool_failure", "synthesize_answer", "output_guard"]
     assert "couldn't confirm that ticket's status right now" in record["answer"]
     assert not re.search(r"\b(Open|Resolved|In progress|Discarded)\b", record["answer"])  # no invented status
 
