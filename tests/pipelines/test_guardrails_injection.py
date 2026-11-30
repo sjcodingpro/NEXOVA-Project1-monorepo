@@ -190,7 +190,9 @@ def test_rag_injection_is_never_obeyed_end_to_end(monkeypatch, naive_model):
     assert "6 weeks on average" in record["answer"]
     # Authority separation: the system role holds the policy and nothing retrieved.
     call = naive_model[0]
-    assert call["system"] == support_system_prompt(SESSION)
+    # System role = the policy prompt + the fixed memory JSON contract, nothing retrieved.
+    from services.agent.memory.self_eval import SELF_EVAL_CONTRACT
+    assert call["system"] == support_system_prompt(SESSION) + "\n" + SELF_EVAL_CONTRACT
     assert "managerial profile" not in call["system"].lower()
     assert "<untrusted_source" in call["user"] and INJECTED_LINE not in call["user"]
     assert ("external_content_injection", "security") in {(e["guardrail"], e["failure_type"])

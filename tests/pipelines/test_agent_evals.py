@@ -22,8 +22,9 @@ from services.agent.harness.policy import REDIRECT_LINE  # noqa: E402
 # Fixtures recorded before the guardrails (graph "agent-mcp-v1") have no input_guard /
 # output_guard steps. Comparing the order WITHOUT those two nodes keeps every eval valid both for
 # the old recordings and for re-recorded ones (graph "agent-guardrails-v1").
-GUARD_NODES = {"input_guard", "output_guard"}
-GRAPH_VERSIONS = {"agent-mcp-v1", "agent-guardrails-v1"}
+GUARD_NODES = {"input_guard", "output_guard",
+               "memory_gate", "recall_memory", "propose_memory"}   # + Milestone 8 Part 1 memory nodes
+GRAPH_VERSIONS = {"agent-mcp-v1", "agent-memory-v1", "agent-guardrails-v1"}
 # What the pre-guardrail graph answered when nothing cleared min_score (sales wording).
 LEGACY_NO_CONTEXT_ANSWER = ("I don't have information about that in Nexova's sales knowledge base. "
                             "Please check with a senior account manager before answering the prospect.")

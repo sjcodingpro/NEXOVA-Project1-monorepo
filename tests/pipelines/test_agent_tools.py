@@ -103,8 +103,9 @@ def test_slow_incident_manager_times_out_and_graph_falls_back(monkeypatch, stub_
     record = run("What's the status of ticket 96?")
     assert time.perf_counter() - started < 1.0                       # the graph did not hang
     assert record["tool_outcome"] == "timeout"
-    assert record["node_order"] == ["receive_question", "input_guard", "route_intent", "lookup_ticket",
-                                    "handle_tool_failure", "synthesize_answer", "output_guard"]
+    assert record["node_order"] == ["receive_question", "input_guard", "memory_gate", "recall_memory",
+                                    "route_intent", "lookup_ticket", "handle_tool_failure", "synthesize_answer",
+                                    "propose_memory", "output_guard"]
     assert "couldn't confirm that ticket's status right now" in record["answer"]
     assert not re.search(r"\b(Open|Resolved|In progress|Discarded)\b", record["answer"])  # no invented status
 

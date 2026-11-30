@@ -5,11 +5,15 @@ GET  /agent/traces         most recent run traces
 GET  /agent/traces/{id}    one run's trace: node order, each node's output, checkpoints, guardrail events
 GET  /agent/guardrails/summary[?session_id=...]
                            how many times each guardrail fired (per failure type / guardrail / action)
+GET  /agent/memory         approved memories (read-only view of the memory store)
+GET  /agent/memory/audit   audit trail of every memory proposal and decision [?session_id=]
 
 Sessions (Milestone 8 Part 2): each request runs for ONE client account. `client_id` comes from the
 X-Nexova-Client-Id header (set by the authenticating gateway / widget backend, never typed by the
 end customer); unknown accounts are rejected with 403. Reuse `session_id` across turns so the
-guardrail summary covers the whole conversation.
+guardrail summary covers the whole conversation, and so the agent can classify the answer to
+its memory proposal. `X-Nexova-User-Id` identifies the internal support agent (Milestone 8
+Part 1): without it the agent answers but never offers to remember anything.
 
 No RAG or agent logic lives here: the router only invokes services/agent/graph.py and maps
 its error codes to HTTP responses. The graph is imported (and so compiled) when this module
@@ -32,6 +36,7 @@ if str(_REPO_ROOT) not in sys.path:
 from services.agent.graph import run_agent  # noqa: E402  (compiles the graph)
 from services.agent.harness.observability import session_summary  # noqa: E402
 from services.agent.harness.policy import SupportSession, UnknownClientError, default_client_id  # noqa: E402
+from services.agent.memory import runtime as memory_runtime  # noqa: E402
 from services.agent.tracing import get_trace, list_traces  # noqa: E402
 
 router = APIRouter(prefix="/agent", tags=["agent"])
@@ -60,10 +65,12 @@ class AgentQueryResponse(BaseModel):
 
 @router.post("/query", response_model=AgentQueryResponse)
 def agent_query(body: AgentQueryRequest,
-                x_nexova_client_id: str | None = Header(None)) -> AgentQueryResponse:
+                x_nexova_client_id: str | None = Header(None),
+                x_nexova_user_id: str | None = Header(None, max_length=64)) -> AgentQueryResponse:
     try:
         kwargs = {"session_id": body.session_id} if body.session_id else {}
-        session = SupportSession(client_id=x_nexova_client_id or default_client_id(), **kwargs)
+        session = SupportSession(client_id=x_nexova_client_id or default_client_id(),
+                                 user_id=x_nexova_user_id, **kwargs)
     except UnknownClientError:
         raise HTTPException(status.HTTP_403_FORBIDDEN, "Unknown client account.")
     record = run_agent(body.question, session=session)
@@ -80,6 +87,16 @@ def agent_query(body: AgentQueryRequest,
 def guardrail_summary(session_id: str | None = Query(None, max_length=64)):
     """{"security": n, "content": n, "structural": n, "redirects": n, "blocks": n, "by_guardrail": {...}}"""
     return session_summary(session_id)
+
+
+@router.get("/memory")
+def agent_memory():
+    return [e.model_dump() for e in memory_runtime.store().list()]
+
+
+@router.get("/memory/audit")
+def agent_memory_audit(session_id: str | None = Query(None, max_length=64)):
+    return memory_runtime.audit().read(session_id=session_id)
 
 
 @router.get("/traces")

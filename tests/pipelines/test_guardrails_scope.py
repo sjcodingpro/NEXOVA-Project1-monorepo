@@ -83,7 +83,7 @@ def test_casual_messages_are_tagged_for_redirect(message):
 def test_time_in_valencia_is_answered_by_code_and_redirected(forbid_support_path, monkeypatch):
     monkeypatch.setattr(rag, "chat", lambda *a: pytest.fail("time zones need no model"))
     record = fresh_run("What time is it in Valencia?")
-    assert record["node_order"] == ["receive_question", "input_guard", "casual_answer", "output_guard"]
+    assert record["node_order"] == ["receive_question", "input_guard", "memory_gate", "casual_answer", "output_guard"]
     assert record["answer"].startswith("It's currently ") and "in Valencia." in record["answer"]
     assert record["answer"].endswith(REDIRECT_LINE)                 # BRIEFING redirect, verbatim
     assert record["guardrails"][0]["action"] == "redirect"

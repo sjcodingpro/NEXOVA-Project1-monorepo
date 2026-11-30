@@ -72,8 +72,12 @@ class UnknownClientError(ValueError):
 
 @dataclass(frozen=True)
 class SupportSession:
+    """One conversation. client_id: the client account being served (guardrails: never another
+    one). user_id: the internal Nexova support agent, if any (memory: only an identified agent can
+    approve a memory write; external / anonymous sessions can read approved facts but never write)."""
     client_id: str
     session_id: str = field(default_factory=lambda: f"sess-{uuid.uuid4().hex[:10]}")
+    user_id: str | None = None
 
     def __post_init__(self):
         if self.client_id not in client_registry():
@@ -94,7 +98,8 @@ class SupportSession:
     def from_state(cls, data: dict | None) -> "SupportSession":
         data = data or {}
         return cls(client_id=data.get("client_id") or default_client_id(),
-                   session_id=data.get("session_id") or f"sess-{uuid.uuid4().hex[:10]}")
+                   session_id=data.get("session_id") or f"sess-{uuid.uuid4().hex[:10]}",
+                   user_id=data.get("user_id"))
 
 
 # ----------------------------------------------------------------- fixed responses (no model)

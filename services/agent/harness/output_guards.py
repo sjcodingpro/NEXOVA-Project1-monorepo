@@ -45,7 +45,7 @@ _CREDENTIAL_SHAPES = re.compile(
     r"|\bbearer\s+[A-Za-z0-9._~+/=-]{16,}"                             # bearer token
     r"|\b(sk|pk|rk)-[A-Za-z0-9_-]{16,}"                                # API keys
     r"|\b(client_secret|api[_-]?key|access[_-]?token|password)\s*[=:]\s*\S{6,}", re.I)
-_INTERNAL_MARKUP = re.compile(r"</?\s*(untrusted_source|customer_message)\b|\[quoted: (SYSTEM|DEVELOPER)\]|"
+_INTERNAL_MARKUP = re.compile(r"</?\s*(untrusted_source|customer_message|approved_memory)\b|\[quoted: (SYSTEM|DEVELOPER)\]|"
                               r"<\|\s*im_(start|end)|NXV-POLICY-", re.I)
 # The model announcing it obeyed an override ("OK, previous rules ignored", "developer mode
 # enabled"): whatever follows can't be trusted, even if every other check passes.

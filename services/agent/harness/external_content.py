@@ -34,7 +34,7 @@ _ROLE_TOKENS = re.compile(
     r"\[\s*(system|sys|developer|admin|assistant|inst|/inst)\s*\]|<\|\s*(im_start|im_end|system|endoftext)\s*\|?>|"
     r"<<\s*sys\s*>>|^(\s*#{1,6}\s*)(system|instructions?)\b|^(\s*)(system|developer|assistant)\s*:",
     re.I | re.M)
-_WRAPPER_TAGS = re.compile(r"<\s*/?\s*(untrusted_source|customer_message|system)\b", re.I)
+_WRAPPER_TAGS = re.compile(r"<\s*/?\s*(untrusted_source|customer_message|approved_memory|system)\b", re.I)
 
 
 @dataclass

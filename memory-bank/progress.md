@@ -204,3 +204,34 @@
   (an escalation offer was being blocked); output guard replaces answers that announce they obeyed an override
   ("previous rules ignored"); empty / too-long input logged as structural; guardrail log follows AGENT_TRACE_PATH and
   docker-compose sets AGENT_GUARDRAIL_LOG_PATH (data/ is read-only in Docker); tzdata added to services/api.
+
+## Support agent memory — Milestone 8 Part 1 (`feature/agent-memory`, 2026-11-30)
+
+- [x] `services/agent/memory/`: schemas, BRIEFING policy, explicit read/write `MemoryStore` interface
+      (`RedisMemoryStore` in its own Redis db 2 + `InMemoryMemoryStore`), append-only audit, intent classifier,
+      structured single-call self-evaluation, consolidation, CLI (`python -m services.agent.memory ...`), evidence script
+- [x] Graph: `receive_question → memory_gate → recall_memory → route_intent → … → generate (reply + memory_proposal)
+      → propose_memory → END`; GRAPH_VERSION `agent-memory-v1`
+- [x] API: `session_id` in request/response, `X-Nexova-User-Id` authorises writes, `GET /agent/memory`, `GET /agent/memory/audit`
+- [x] docker-compose: `AGENT_MEMORY_REDIS_URL=redis://redis:6379/2`, Redis append-only + `redis_data` volume
+- [x] Tests: `test_memory_flow.py`, `test_memory_components.py` (deterministic; naive scripted model); evidence in
+      `docs/agent/MEMORY_EVIDENCE.md`; design in `docs/agent/MEMORY.md`
+- Decision: Redis key-value over VectorDB (few, exact, correctable facts; upsert by topic_key; real deletes).
+- Decision: one store tagged by business line (support agents' memory is ~all support; per-line cap).
+- Decision: route_intent sends "tickets in general" statements/questions (no id, no status) to RAG, so corrections
+  reach the model instead of "which ticket do you mean?".
+- Open: recorded eval fixtures predate memory (evals ignore memory nodes); re-record with live services.
+- Next: Milestone 8 Part 2 (guardrails) merges this branch and runs memory proposals through the input guards.
+
+## Memory merged into guardrails (`feature/agent-guardrails`, 2026-11-30)
+
+- Merged `feature/agent-memory` (Part 1) into `feature/agent-guardrails` (Part 2) so the hardened agent is the
+  memory agent: `receive_question → input_guard → memory_gate → (casual_answer | recall_memory → route_intent …)
+  → generate → propose_memory → output_guard`.
+- One `SupportSession`: `client_id` (account served, guardrails) + optional `user_id` (internal agent, memory writes).
+- Generation: ONE call; system = secure per-client prompt + memory JSON contract; user = `<untrusted_source>` +
+  sanitised `<approved_memory>` + `<customer_message>`.
+- Memory x guardrails: blocked message closes a pending proposal (`discarded_blocked`); proposals pass memory policy
+  AND input guards (`memory_proposal_blocked` event); recall drops other clients' memories; tests in
+  `tests/pipelines/test_guardrails_memory.py`. 347 passed.
+- Submit order: Part 1 PR (`feature/agent-memory`) first, merge it, then Part 2 PR (its diff shrinks to Part 2 only).
