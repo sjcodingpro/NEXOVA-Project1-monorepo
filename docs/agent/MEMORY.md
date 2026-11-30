@@ -187,8 +187,8 @@ capture the same cycles with the real LLM.
 
 ## Tests
 
-`uv run --with fastapi==0.115.0 --with httpx pytest tests/pipelines -q` → 190 passed (as CI runs it; plain
-`uv run pytest tests/pipelines -q` → 189 passed + 1 skipped, the API test that needs FastAPI). Deterministic: in-memory store / fakeredis and a scripted
+`uv run pytest tests/pipelines -q` → 190 passed, nothing skipped (FastAPI + httpx are dev dependencies, so the API
+test runs too). Deterministic: in-memory store / fakeredis and a scripted
 model that is deliberately naive (it proposes candidate data, salaries and poisoning too), so the tests
 prove the *code* keeps memory clean.
 - `test_memory_flow.py`: both cycles, edit, answer + new question in one message, ambiguity / topic
