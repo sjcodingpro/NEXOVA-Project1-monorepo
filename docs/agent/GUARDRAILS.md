@@ -112,7 +112,7 @@ tests (`uv run --with fastapi==0.115.0 --with httpx pytest tests/pipelines -q`),
 **Mutation check:** if any one layer is switched off, the suite fails.
 - Input guard off → 72 failures.
 - Sanitiser off → 9.
-- Output guard off → 22.
+- Output guard off → 23.
 - Memory proposals skip the guards → 2.
 - Recall ignores the client account → 1.
 - A blocked message keeps the pending proposal open → 3.
