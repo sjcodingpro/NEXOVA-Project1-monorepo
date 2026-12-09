@@ -235,3 +235,11 @@
   AND input guards (`memory_proposal_blocked` event); recall drops other clients' memories; tests in
   `tests/pipelines/test_guardrails_memory.py`. 347 passed.
 - Submit order: Part 1 PR (`feature/agent-memory`) first, merge it, then Part 2 PR (its diff shrinks to Part 2 only).
+
+## Root README rewrite (`docs/root-readme`, 2026-12-09)
+
+- [x] `README.md` replaced: the 4Geeks template text is gone, and the file is now an onboarding guide for a new developer.
+      It covers what is built, quick start, the folder tour, each component, a business-rules table linking every
+      threshold to its definition and usage (file:line), env vars, tests/CI, conventions and known gaps.
+- Line-number links (`#L..`) go stale when code moves: update the README's §6 table when changing a listed constant.
+- Open: `README.es.md` still has the old template text and needs translating from the new `README.md`.
