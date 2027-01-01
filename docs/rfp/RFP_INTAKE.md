@@ -48,6 +48,9 @@ Expected results: request 1 (Vantex) → `seleccion` + `capacitacion`, EUR. Requ
 | `discarded` | The classifier rejected it. Its reason and confidence are stored and shown |
 | `intake_complete` | Metadata, sections, summary and handoff were saved, in one transaction |
 
+As soon as the document is accepted as an RFP and its metadata is saved, every open backoffice is notified
+([SSE_NOTIFICATIONS.md](../real-time/SSE_NOTIFICATIONS.md)).
+
 If the analysis fails, the status stays `analyzing` (nothing was decided) and `pipeline_error` is set. The
 page shows "Analysis failed" with a "Try again" button.
 

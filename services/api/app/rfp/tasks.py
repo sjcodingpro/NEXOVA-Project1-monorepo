@@ -1,12 +1,15 @@
 """Background jobs of the RFP workflow: they run in the Celery worker, never inside a request."""
 import logging
+from functools import partial
 
 from celery.exceptions import SoftTimeLimitExceeded
 from sqlmodel import Session
 
 from app import database
 from app.celery_app import MAX_ATTEMPTS, DeadLetterTask, celery_app
+from app.events import bus
 from app.rfp.pipeline import intake_service, produce_service, response_service
+from app.rfp.schemas import RfpTicketCreatedEvent
 
 logger = logging.getLogger("celery.app.tasks")
 
@@ -42,10 +45,22 @@ def _run(task, job, ticket_id: str):
 LIMITS = {"bind": True, "base": TicketTask, "max_retries": MAX_ATTEMPTS - 1, "soft_time_limit": 600, "time_limit": 660}
 
 
+def announce_ticket(ticket, rfp) -> None:
+    """Tell every open backoffice that an RFP arrived. The analysis goes on even if this fails: the ticket
+    is already in PostgreSQL, and the list shows it."""
+    try:
+        event = RfpTicketCreatedEvent(
+            ticket_id=ticket.ticket_id, rfp_id=rfp.rfp_id, client_name=rfp.client_name, client_hq=rfp.client_hq,
+            services_requested=rfp.services_requested, status=ticket.status, created_at=ticket.created_at)
+        bus.publish("rfp_ticket_created", event.model_dump(mode="json"))
+    except Exception:
+        logger.exception("rfp: could not announce ticket %s", ticket.ticket_id)
+
+
 @celery_app.task(name="rfp.run_intake", **LIMITS)
 def run_intake_task(self, ticket_id: str) -> str:
     """Part 1. Returns the ticket's status. An accepted RFP goes straight on to Part 2."""
-    status = _run(self, intake_service().run_intake, ticket_id)
+    status = _run(self, partial(intake_service().run_intake, on_registered=announce_ticket), ticket_id)
     if status == "intake_complete":
         try:
             start_response(ticket_id)

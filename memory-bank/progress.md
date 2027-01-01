@@ -290,3 +290,16 @@
 - Decision: only the account in `RFP_APPROVERS` can decide. Every user has the same role, so roles can't tell owners apart.
 - Gotcha: checkpoint tables are created on API start and need RLS too (Supabase publishes public tables).
 - Gotcha: Supabase's transaction pooler doesn't support prepared statements: `prepare_threshold=None`.
+
+## Live RFP notifications — Real-Time Systems Part 1 (`feature/sse-notifications`, 2027-01-01)
+
+- [x] `services/api/app/events/`: `GET /events/stream` (SSE, same JWT), events in a Redis Stream (`events:backoffice`)
+- [x] The worker publishes `rfp_ticket_created` once the document is classified as an RFP and its metadata is saved
+- [x] Backoffice: card on any page, live row in `/rfp`, backoff and `Last-Event-ID` recovery (`lib/sse.ts`)
+- [x] Tests: `tests/services` (real socket), `tests/uis` (Node's own runner); design in `docs/real-time/SSE_NOTIFICATIONS.md`
+- [x] Browser rehearsal with the API stopped and started, on a temporary Redis, SQLite and a scripted model
+- Decision: a Redis Stream, not an in-process bus: the event happens in the Celery worker, not in the API.
+- Decision: metadata and `rfp_id` are saved before the departments' analysis, so a ticket whose analysis fails keeps them.
+- Gotcha: open streams block uvicorn's reload and shutdown: `--timeout-graceful-shutdown 3` in the Dockerfile.
+- Gotcha: redis-py 8 closes a silent socket after 5 s by default: a blocking read needs a longer `socket_timeout`.
+- Next: Part 2 (WebSockets).

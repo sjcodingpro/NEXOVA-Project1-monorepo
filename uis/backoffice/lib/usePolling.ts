@@ -27,6 +27,11 @@ export function usePolling<T>(load: () => Promise<T>, keepPolling: (data: T) => 
     }
   }, [load]);
 
+  /** Changes the loaded data without a request. Does nothing before the first load. */
+  const update = useCallback((change: (current: T) => T) => {
+    setData((current) => (current === null ? null : change(current)));
+  }, []);
+
   useEffect(() => {
     // eslint-disable-next-line react-hooks/set-state-in-effect
     void refresh();
@@ -39,5 +44,5 @@ export function usePolling<T>(load: () => Promise<T>, keepPolling: (data: T) => 
     return () => clearInterval(timer);
   }, [active, refresh]);
 
-  return { data, error, refresh };
+  return { data, error, refresh, update };
 }

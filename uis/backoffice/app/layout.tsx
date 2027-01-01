@@ -1,6 +1,7 @@
 import type { Metadata } from "next";
 import Link from "next/link";
 import NavAuthLinks from "@/components/NavAuthLinks";
+import RfpNotifications from "@/components/RfpNotifications";
 import TelemetryProvider from "@/components/TelemetryProvider";
 import "./globals.css";
 
@@ -55,7 +56,9 @@ export default function RootLayout({
               </nav>
             </div>
           </header>
-          <main className="flex-1">{children}</main>
+          <main className="flex-1">
+            <RfpNotifications>{children}</RfpNotifications>
+          </main>
         </div>
       </body>
     </html>

@@ -5,7 +5,7 @@ import logging
 import os
 from datetime import date, timedelta
 from pathlib import Path
-from typing import Any
+from typing import Any, Callable
 
 from sqlalchemy.engine import Engine
 from sqlmodel import Session, col, delete, select
@@ -13,6 +13,7 @@ from sqlmodel import Session, col, delete, select
 from data.pipelines.rfp_intake.briefing import APPROVALS_RUNNING, ROUTING_NEXT, TicketStatus
 from data.pipelines.rfp_intake.convert import UnreadableDocument
 from data.pipelines.rfp_intake.models import DepartmentSection, RFPMetadata, Ticket, new_id, utcnow
+from data.pipelines.rfp_intake.schemas import MetadataOutput
 from data.pipelines.rfp_intake.trace import recording
 
 logger = logging.getLogger("nexova.rfp_intake")
@@ -66,9 +67,13 @@ def create_ticket(session: Session, pdf: bytes, filename: str, uploaded_by: str 
 
 
 # --- run ---------------------------------------------------------------------------------------
-def run_intake(ticket_id: str, engine: Engine) -> str:
+def run_intake(ticket_id: str, engine: Engine,
+               on_registered: Callable[[Ticket, RFPMetadata], None] | None = None) -> str:
     """Run the graph for a ticket and save the result. Safe to call again: a finished ticket is
-    left alone. An unexpected error is raised, for the job runner to retry."""
+    left alone. An unexpected error is raised, for the job runner to retry.
+
+    `on_registered` is called once per ticket, as soon as the document is known to be an RFP and its
+    metadata is saved. The ticket is still `analyzing` then."""
     from data.pipelines.rfp_intake.graph import GRAPH
 
     with Session(engine) as session:
@@ -82,12 +87,44 @@ def run_intake(ticket_id: str, engine: Engine) -> str:
     markdown_path = pdf_path.with_name("document.md")
     try:
         with recording(ticket_id, engine):
-            state = GRAPH.invoke({"pdf_path": str(pdf_path), "markdown_path": str(markdown_path), "analyses": []})
+            start = {"pdf_path": str(pdf_path), "markdown_path": str(markdown_path), "analyses": []}
+            registered = False
+            for state in GRAPH.stream(start, stream_mode="values"):  # the whole state after each step
+                if "metadata" in state and not registered:
+                    _register(ticket_id, engine, state, on_registered)
+                    registered = True
     except UnreadableDocument as exc:
         # Not `discarded`: nobody has decided that it isn't an RFP.
         record_failure(ticket_id, engine, str(exc))
         return TicketStatus.ANALYZING
     return _save(ticket_id, engine, state, _stored(markdown_path))
+
+
+def _set_metadata(rfp: RFPMetadata, state: dict[str, Any]) -> None:
+    """Without metadata (a discarded document) only the readability stays."""
+    meta = state.get("metadata") or {}
+    for name in MetadataOutput.model_fields.keys() | {"currency"}:
+        setattr(rfp, name, meta.get(name))
+    day = meta.get("deadline_date")
+    rfp.deadline_date = date.fromisoformat(day) if day else None
+    rfp.readability = state["readability"]
+
+
+def _register(ticket_id: str, engine: Engine, state: dict[str, Any],
+              on_registered: Callable[[Ticket, RFPMetadata], None] | None) -> None:
+    """Save who the client is before the departments' analysis, which takes minutes. A retry finds it done."""
+    with Session(engine) as session:
+        ticket = session.exec(select(Ticket).where(Ticket.ticket_id == ticket_id).with_for_update()).one()
+        if ticket.status != TicketStatus.ANALYZING or ticket.rfp_id:
+            return
+        rfp = RFPMetadata()
+        _set_metadata(rfp, state)
+        session.add(rfp)
+        session.flush()  # the ticket references this row
+        ticket.rfp_id = rfp.rfp_id
+        session.commit()
+        if on_registered:
+            on_registered(ticket, rfp)
 
 
 def _save(ticket_id: str, engine: Engine, state: dict[str, Any], markdown_path: str) -> str:
@@ -97,13 +134,9 @@ def _save(ticket_id: str, engine: Engine, state: dict[str, Any], markdown_path: 
         if ticket.status != TicketStatus.ANALYZING:  # a duplicate delivery finished first
             return ticket.status
         accepted = state["classifier"]["is_rfp"]
-        rfp = RFPMetadata(readability=state["readability"])
+        rfp = session.get(RFPMetadata, ticket.rfp_id) if ticket.rfp_id else RFPMetadata()
+        _set_metadata(rfp, state)
         if accepted:
-            meta = state["metadata"]
-            day = meta["deadline_date"]
-            values = meta | {"deadline_date": date.fromisoformat(day) if day else None}
-            for key, value in values.items():
-                setattr(rfp, key, value)
             rfp.departments_needed = [w["department"] for w in state["workstreams"]]
         session.add(rfp)
         session.flush()  # the ticket and the sections reference these rows

@@ -33,6 +33,8 @@ def rfp(tmp_path, monkeypatch, isolated_db, make_user, auth_headers):
     approvals = []
     monkeypatch.setattr(router_module.advance_approval_task, "delay", lambda *args: approvals.append(args))
 
+    monkeypatch.setattr("app.events.bus.publish", lambda name, data: "1-0")  # never the developer's Redis
+
     def session():
         with Session(engine) as s:
             yield s

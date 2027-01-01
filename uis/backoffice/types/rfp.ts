@@ -33,6 +33,17 @@ export interface RfpTicketSummary {
   updated_at: string;
 }
 
+/** Data of the `rfp_ticket_created` event. */
+export interface RfpTicketCreatedEvent {
+  ticket_id: string;
+  rfp_id: string;
+  client_name: string | null;
+  client_hq: "Spain" | "Miami" | null;
+  services_requested: string[] | null;
+  status: RfpStatus;
+  created_at: string;
+}
+
 export interface RfpReadability {
   word_count: number;
   estimated_tokens: number;
