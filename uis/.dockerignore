@@ -1,4 +1,5 @@
-node_modules
-.next
-.env*
-*.log
+# "**/" is needed: without it a pattern only matches at the top of uis/, not inside each app.
+**/node_modules
+**/.next
+**/.env*
+**/*.log

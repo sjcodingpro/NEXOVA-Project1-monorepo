@@ -253,8 +253,9 @@
 - [x] BRIEFING and sample PDFs in `docs/rfp/`; design in `docs/rfp/RFP_INTAKE.md`
 - [x] Tests with a scripted model; browser rehearsal with the 3 sample PDFs on a temporary PostgreSQL and stub model
 - [x] Real model: the 3 sample PDFs give the BRIEFING's expected result (`RFP_LIVE_SMOKE=1`, 2027-01-01)
-- [x] Supabase + real model: the 3 PDFs uploaded through the UI, rows and handoff checked (2027-01-01). API, worker and
-      UI ran on macOS with a stand-in Redis. Open: `docker compose up --build` has not been run with these changes.
+- [x] Supabase + real model: the 3 PDFs uploaded through the UI, rows and handoff checked (2027-01-01). Repeated
+      the same day with the full `docker compose up --build` stack, same results.
+- Fix: `uis/.dockerignore` needs `**/` patterns; without them the build copied each app's node_modules and .next.
 - Decision: the RFP tables enable row-level security on creation. Supabase publishes `public` tables through its web
   API. Open: `assets`, `asset_entries`, `asset_exits` and `job_runs` still have it off.
 - Decision: a failed analysis keeps status `analyzing` plus `pipeline_error` (Part 1 has no "failed" status).
