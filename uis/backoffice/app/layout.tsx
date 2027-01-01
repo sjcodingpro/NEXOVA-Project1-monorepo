@@ -48,6 +48,9 @@ export default function RootLayout({
                 <Link href="/knowledge" className="text-slate-300 hover:text-white">
                   Sales Assistant
                 </Link>
+                <Link href="/rfp" className="text-slate-300 hover:text-white">
+                  RFP Intake
+                </Link>
                 <NavAuthLinks />
               </nav>
             </div>

@@ -243,3 +243,23 @@
       threshold to its definition and usage (file:line), env vars, tests/CI, conventions and known gaps.
 - Line-number links (`#L..`) go stale when code moves: update the README's §6 table when changing a listed constant.
 - Open: `README.es.md` still has the old template text and needs translating from the new `README.md`.
+
+## RFP intake and routing — Milestone 9 Part 1 (`feature/rfp-intake`, 2027-01-01)
+
+- [x] `data/pipelines/rfp_intake/`: its own LangGraph graph (convert → measure → classify → metadata → orchestrator →
+      parallel department workers → synthesizer), SQLModel tables, ticket service, Part 2 handoff
+- [x] `services/api/app/rfp/`: `POST /rfp/tickets` (202), list, detail, retry; Celery task `rfp.run_intake`
+- [x] Backoffice `/rfp` and `/rfp/[ticketId]` with 3 s polling; labels in `lib/rfp-labels.ts`
+- [x] BRIEFING and sample PDFs in `docs/rfp/`; design in `docs/rfp/RFP_INTAKE.md`
+- [x] Tests with a scripted model; browser rehearsal with the 3 sample PDFs on a temporary PostgreSQL and stub model
+- [x] Real model: the 3 sample PDFs give the BRIEFING's expected result (`RFP_LIVE_SMOKE=1`, 2027-01-01)
+- [x] Supabase + real model: the 3 PDFs uploaded through the UI, rows and handoff checked (2027-01-01). Repeated
+      the same day with the full `docker compose up --build` stack, same results.
+- Fix: `uis/.dockerignore` needs `**/` patterns; without them the build copied each app's node_modules and .next.
+- Decision: the RFP tables enable row-level security on creation. Supabase publishes `public` tables through its web
+  API. Open: `assets`, `asset_entries`, `asset_exits` and `job_runs` still have it off.
+- Decision: a failed analysis keeps status `analyzing` plus `pipeline_error` (Part 1 has no "failed" status).
+- Decision: extracts are copied by paragraph id and figures are checked against the source, so agents can't invent them.
+- Decision: Part 2/3 columns of DepartmentSection already exist (nullable): `create_all` never alters a table.
+- Gotcha: `[tool.uv] required-environments` keeps an onnxruntime (via markitdown) that installs on Intel macOS.
+- Gotcha: Celery worker on macOS outside Docker needs `FORKED_BY_MULTIPROCESSING=1`, never set it for the API.

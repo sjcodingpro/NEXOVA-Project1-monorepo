@@ -1,0 +1,77 @@
+// Mirrors services/api/app/rfp/schemas.py.
+
+export type RfpStatus = "analyzing" | "discarded" | "intake_complete";
+export type DepartmentId = "seleccion" | "capacitacion" | "soporte";
+
+export interface RfpTicketCreated {
+  ticket_id: string;
+  status: RfpStatus;
+}
+
+export interface RfpTicketSummary {
+  ticket_id: string;
+  status: RfpStatus;
+  original_filename: string;
+  client_name: string | null;
+  error: string | null;
+  created_at: string;
+  updated_at: string;
+}
+
+export interface RfpReadability {
+  word_count: number;
+  estimated_tokens: number;
+  flesch_kincaid_grade: number | null;
+  gunning_fog: number | null;
+  flesch_reading_ease: number | null;
+  note: string | null;
+  complexity: "low" | "medium" | "high";
+}
+
+export interface RfpMetadata {
+  rfp_id: string;
+  client_name: string | null;
+  client_hq: "Spain" | "Miami" | null;
+  client_location: string | null;
+  client_contact: string | null;
+  client_reference: string | null;
+  services_requested: string[] | null;
+  scope: string | null;
+  deadline: string | null;
+  deadline_date: string | null;
+  deadline_type: "proposal_due" | "service_start" | null;
+  budget_range: string | null;
+  departments_needed: DepartmentId[] | null;
+  currency: "EUR" | "USD" | null;
+  readability: RfpReadability | null;
+}
+
+export interface RfpSection {
+  department_id: DepartmentId;
+  contact: string;
+  key_aspects: string[];
+  figures: Record<string, string | null>;
+  open_questions: string[];
+}
+
+export interface RfpSynthesis {
+  summary: string;
+  by_department: {
+    department: DepartmentId;
+    needs: string[];
+    open_questions: string[];
+    contact: string;
+  }[];
+  client_questions: string[];
+  contradictions: string[];
+  unmapped_requests: string[];
+}
+
+export interface RfpTicketDetail extends RfpTicketSummary {
+  status_history: { status: RfpStatus; at: string }[];
+  classifier_result: { is_rfp: boolean; confidence: number; reason: string } | null;
+  metadata: RfpMetadata | null;
+  sections: RfpSection[];
+  synthesis: RfpSynthesis | null;
+  routing_next: string | null;
+}

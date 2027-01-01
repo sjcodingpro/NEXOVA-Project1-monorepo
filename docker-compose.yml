@@ -29,6 +29,8 @@ services:
       - backend_venv:/app/.venv
       # The RAG pipeline lives in data/ at the repo root (POST /knowledge/query imports it).
       - ./data:/repo/data:ro
+      # Uploaded RFPs: the one part of data/ the API and the worker may write to.
+      - ./data/raw/rfp:/repo/data/raw/rfp
       # LangGraph agent (POST /agent/query) and its run traces.
       - ./services/agent:/repo/services/agent:ro
     env_file:
@@ -88,10 +90,14 @@ services:
     volumes:
       - ./services/api:/app
       - backend_venv:/app/.venv
+      # RFP intake (data/pipelines/rfp_intake) runs in this worker.
+      - ./data:/repo/data:ro
+      - ./data/raw/rfp:/repo/data/raw/rfp
     env_file:
       - .env
     environment:
       CELERY_BROKER_URL: redis://redis:6379/0
+      RAG_REPO_ROOT: /repo
     depends_on:
       - redis
     networks:

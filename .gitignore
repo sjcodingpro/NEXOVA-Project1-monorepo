@@ -9,3 +9,6 @@ data/agent_traces/
 services/api/.agent_traces/
 # MCP server invocation logs (local)
 mcps/company-tools/logs/
+# RFPs uploaded through the backoffice, and their Markdown (client documents: never commit)
+data/raw/rfp/*
+!data/raw/rfp/.gitkeep
