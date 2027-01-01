@@ -1,43 +1,78 @@
-"""Background job for RFP intake: runs in the Celery worker, never inside the upload request."""
+"""Background jobs of the RFP workflow: they run in the Celery worker, never inside a request."""
 import logging
 
 from celery.exceptions import SoftTimeLimitExceeded
+from sqlmodel import Session
 
 from app import database
 from app.celery_app import MAX_ATTEMPTS, DeadLetterTask, celery_app
-from app.rfp.pipeline import intake_service
+from app.rfp.pipeline import intake_service, response_service
 
 logger = logging.getLogger("celery.app.tasks")
 
+QUEUE_ERROR = "The process could not be started. Try again in a few minutes."
 
-class IntakeTask(DeadLetterTask):
+
+class TicketTask(DeadLetterTask):
+    """A job whose only argument is the ticket id."""
+
     def on_failure(self, exc, task_id, args, kwargs, einfo):
         """Retries used up: show it on the ticket, so it doesn't look as if it were still running."""
         try:
             intake_service().record_failure(args[0], database.engine)
         except Exception:
-            logger.exception("rfp intake: could not record the failure of ticket %s", args[0])
+            logger.exception("%s: could not record the failure of ticket %s", self.name, args[0])
         super().on_failure(exc, task_id, args, kwargs, einfo)
 
 
-@celery_app.task(
-    bind=True,
-    base=IntakeTask,
-    name="rfp.run_intake",
-    max_retries=MAX_ATTEMPTS - 1,
-    # Several model calls: longer than the app-wide 60 s. Keep the total for 3 attempts under
-    # STALLED_AFTER in data/pipelines/rfp_intake/service.py.
-    soft_time_limit=600,
-    time_limit=660,
-)
-def run_intake_task(self, ticket_id: str) -> str:
-    """The message carries only the ticket id. Returns the ticket's status."""
-    attempt = self.request.retries + 1
+def _run(task, job, ticket_id: str) -> str:
+    attempt = task.request.retries + 1
     try:
-        return intake_service().run_intake(ticket_id, database.engine)
+        return job(ticket_id, database.engine)
     except SoftTimeLimitExceeded:
         raise  # not retried
     except Exception as exc:
-        logger.warning("rfp intake: ticket %s attempt %d/%d failed: %s: %s",
-                       ticket_id, attempt, MAX_ATTEMPTS, type(exc).__name__, exc)
-        raise self.retry(exc=exc, countdown=2 ** attempt)
+        logger.warning("%s: ticket %s attempt %d/%d failed: %s: %s",
+                       task.name, ticket_id, attempt, MAX_ATTEMPTS, type(exc).__name__, exc)
+        raise task.retry(exc=exc, countdown=2 ** attempt)
+
+
+# Several model calls each: longer than the app-wide 60 s. Keep the total for 3 attempts under
+# STALLED_AFTER in data/pipelines/rfp_intake/service.py.
+LIMITS = {"bind": True, "base": TicketTask, "max_retries": MAX_ATTEMPTS - 1, "soft_time_limit": 600, "time_limit": 660}
+
+
+@celery_app.task(name="rfp.run_intake", **LIMITS)
+def run_intake_task(self, ticket_id: str) -> str:
+    """Part 1. Returns the ticket's status. An accepted RFP goes straight on to Part 2."""
+    status = _run(self, intake_service().run_intake, ticket_id)
+    if status == "intake_complete":
+        try:
+            start_response(ticket_id)
+        except Exception:  # the intake itself is saved: the ticket can still be started by hand
+            logger.exception("rfp: could not start the proposal of ticket %s", ticket_id)
+    return status
+
+
+@celery_app.task(name="rfp.run_response", **LIMITS)
+def run_response_task(self, ticket_id: str) -> str:
+    """Part 2: drafts and evaluates the proposal sections. Returns the ticket's status."""
+    return _run(self, response_service().run_response, ticket_id)
+
+
+def start_response(ticket_id: str):
+    """Claim a ticket that Part 1 handed over and queue Part 2. None if it doesn't exist.
+    Raises NotReadyForProposal, or the broker's error (also shown on the ticket)."""
+    with Session(database.engine) as session:
+        ticket = response_service().claim(session, ticket_id)
+    if ticket is not None:
+        queue(run_response_task, ticket_id)
+    return ticket
+
+
+def queue(task, ticket_id: str) -> None:
+    try:
+        task.delay(ticket_id)
+    except Exception:
+        intake_service().record_failure(ticket_id, database.engine, QUEUE_ERROR)
+        raise

@@ -1,6 +1,13 @@
 // Mirrors services/api/app/rfp/schemas.py.
 
-export type RfpStatus = "analyzing" | "discarded" | "intake_complete";
+export type RfpStatus =
+  | "analyzing"
+  | "discarded"
+  | "intake_complete"
+  | "drafting"
+  | "under_evaluation"
+  | "needs_human_review";
+export type RfpQueue = "proposal_generation_queue" | "approval_queue";
 export type DepartmentId = "seleccion" | "capacitacion" | "soporte";
 
 export interface RfpTicketCreated {
@@ -14,6 +21,7 @@ export interface RfpTicketSummary {
   original_filename: string;
   client_name: string | null;
   error: string | null;
+  routing_next: RfpQueue | null;
   created_at: string;
   updated_at: string;
 }
@@ -46,12 +54,24 @@ export interface RfpMetadata {
   readability: RfpReadability | null;
 }
 
+export interface RfpEvaluation {
+  readability: { pass: boolean; score: number | null };
+  relevance: { pass: boolean; missing_aspects: string[] };
+  compliance: { pass: boolean; rule_ids: string[]; violations: string[] };
+  overall_pass: boolean;
+  iterations: number;
+}
+
 export interface RfpSection {
   department_id: DepartmentId;
   contact: string;
   key_aspects: string[];
   figures: Record<string, string | null>;
   open_questions: string[];
+  generation_status: "drafting" | "under_evaluation" | "passed" | "needs_human_review" | null;
+  draft_content: string | null;
+  evaluation_results: RfpEvaluation | null;
+  approval_status: "pending" | null;
 }
 
 export interface RfpSynthesis {
@@ -73,5 +93,4 @@ export interface RfpTicketDetail extends RfpTicketSummary {
   metadata: RfpMetadata | null;
   sections: RfpSection[];
   synthesis: RfpSynthesis | null;
-  routing_next: string | null;
 }

@@ -1,9 +1,12 @@
-"""A scripted model for the RFP intake tests: each agent is recognised by its system prompt."""
+"""A scripted model for the RFP tests: each agent is recognised by its system prompt."""
 import json
+import re
 from pathlib import Path
 
 from data.pipelines.rfp_intake import convert, llm
 from data.pipelines.rfp_intake.agents import classifier, metadata, orchestrator, synthesizer
+from data.pipelines.rfp_intake.briefing import DEPARTMENTS
+from data.pipelines.rfp_response.evaluators import guidelines, relevance
 
 SAMPLES = Path(__file__).resolve().parents[2] / "docs" / "rfp" / "rfp-requests" / "nexova"
 
@@ -21,6 +24,13 @@ def agent_of(system: str) -> str:
                          ("synthesizer", synthesizer)):
         if system == module.SYSTEM:
             return name
+    if system == relevance.SYSTEM:
+        return "relevance"
+    if system == guidelines.NAMES_SYSTEM:
+        return "client_names"
+    for department in DEPARTMENTS.values():
+        if system.startswith(f"You write the {department.name} section"):
+            return f"write_{department.id}"
     for department, owner in (("seleccion", "Javier Almeida"), ("capacitacion", "Elena Vargas"),
                               ("soporte", "Roberto Díaz")):
         if owner in system:
@@ -29,7 +39,8 @@ def agent_of(system: str) -> str:
 
 
 class ScriptedModel:
-    """Replies per agent. A list is consumed one reply per call; anything else repeats."""
+    """Replies per agent. A list is consumed one reply per call; anything else repeats.
+    A function gets the user prompt."""
 
     def __init__(self, replies: dict):
         self.replies = replies
@@ -41,6 +52,8 @@ class ScriptedModel:
         reply = self.replies[agent]
         if isinstance(reply, list):
             reply = reply.pop(0)
+        if callable(reply):
+            reply = reply(user)
         if isinstance(reply, Exception):
             raise reply
         return reply if isinstance(reply, str) else json.dumps(reply, ensure_ascii=False)
@@ -49,7 +62,10 @@ class ScriptedModel:
         return [agent for agent, _ in self.calls]
 
     def prompt_for(self, agent: str) -> str:
-        return next(user for name, user in self.calls if name == agent)
+        return self.prompts_for(agent)[0]
+
+    def prompts_for(self, agent: str) -> list[str]:
+        return [user for name, user in self.calls if name == agent]
 
 
 def install(monkeypatch, replies: dict) -> ScriptedModel:
@@ -104,3 +120,106 @@ NUBESOFT = {
 
 VENDOR = {"classifier": {"is_rfp": False, "confidence": 0.98, "reason": "A vendor is selling an ATS to Nexova.",
                          "detected_departments": ["seleccion"]}}
+
+
+# --- Part 2 -------------------------------------------------------------------------------------
+FACTS = {
+    "seleccion": ["Executive headhunting: fee of 22% of the gross annual salary, billed 30% / 30% / 40%. Free "
+                  "replacement within 6 months.", "Managerial profiles take 6 weeks on average."],
+    "capacitacion": ["Programs of 4, 8 and 12 weeks for groups of up to 15 people: 3,500, 6,200 and 8,900 USD. "
+                     "Larger groups need a custom quote."],
+    "soporte": ["Monthly fee per agent between 1,800 and 2,400 USD. Minimum contract: 6 months."],
+}
+
+DRAFTS = {
+    "seleccion": """## Talent Selection
+
+### Roles to fill
+- We will fill 5 mid-management positions in your stores and regions.
+- The exact titles are to be confirmed with your team.
+
+### Process and estimated time-to-close
+- We search the market directly, test the skills of each person and check their references.
+- Estimated time-to-close: 30 business days. This is an average, not a promise.
+- You asked for a shortlist in 3 weeks. An earlier date must be agreed with us first.
+
+### Consulting hours
+- The hours are to be confirmed after the first meeting.
+
+### Pricing
+- The fee is 22% of the gross annual salary of each role, in EUR.
+- We bill 30% at the start, 30% with the final shortlist and 40% when the person is hired.
+
+### Guarantee
+- Nexova's standard 90-day satisfaction guarantee is included.
+
+### To be confirmed
+- The titles of the 5 roles and the salary of each one.
+""",
+    "capacitacion": """## Corporate Training
+
+### Training program
+- We propose a leadership program for the 40 people in your group.
+- The program helps your managers lead their teams and plan their work.
+
+### Duration and delivery format
+- The program lasts 12 weeks. This is the option closest to the quarter you asked for.
+- You can choose classes in person, online or a mix of both. Please tell us which one you prefer.
+
+### Pricing
+- Your group is larger than 15 people, so it needs a custom quote.
+- The amount in EUR is to be confirmed.
+
+### Guarantee
+- Nexova's standard 90-day satisfaction guarantee is included.
+
+### To be confirmed
+- The format of the classes, the dates and the final price for the group.
+""",
+    "soporte": """## Customer Support Outsourcing
+
+### Agent staffing
+- We will provide 12 agents who work only for your company.
+- Nexova hires, trains and manages the whole team for you.
+
+### Shifts and coverage
+- The team covers 24/7. We will agree the shifts with you before the start on August 23rd.
+
+### Response SLA
+- Nexova commits to a 24-hour response SLA for every contact.
+
+### Pricing
+- The monthly fee is between 1,800 and 2,400 USD per agent.
+- For 12 agents, the monthly fee is between 21,600 and 28,800 USD.
+- The minimum contract is 6 months.
+
+### Guarantee
+- Nexova's standard 90-day satisfaction guarantee is included.
+
+### To be confirmed
+- The number of contacts per month, the languages and the channels you need.
+""",
+}
+
+def verdicts(prompt: str, missing: dict[str, str] | None = None) -> dict:
+    """A relevance reply that judges every point of the prompt. `missing`: id -> reason."""
+    missing = missing or {}
+    ids = re.findall(r"^(P\d+)\. ", prompt, re.M)
+    return {"points": [{"id": i, "why": missing.get(i, "stated"), "answered": i not in missing} for i in ids]}
+
+
+RESPONSE = {**{f"write_{d}": text for d, text in DRAFTS.items()},
+            "relevance": lambda user: verdicts(user), "client_names": {"client_references": []}}
+
+
+def install_facts(monkeypatch) -> None:
+    from data.pipelines.rfp_response import knowledge
+
+    monkeypatch.setattr(knowledge, "company_facts", lambda department: FACTS[department])
+
+
+def section_input(department: str) -> tuple[dict, dict]:
+    """(metadata, workstream) as Part 1 hands them over."""
+    source, currency = (NUBESOFT, "USD") if department == "soporte" else (VANTEX, "EUR")
+    return ({**source["metadata"], "currency": currency},
+            {"department": department, "extract": "", **source[department]})

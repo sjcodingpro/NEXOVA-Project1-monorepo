@@ -54,8 +54,8 @@ page shows "Analysis failed" with a "Try again" button.
 ## Handoff to Part 2
 
 `service.pending_handoffs(session)` returns the `handoff` of every ticket with `status = intake_complete` and
-`routing_next = proposal_generation_queue`, oldest first. Part 2 should move the ticket to `drafting` when it
-takes it. The payload doesn't require opening the PDF:
+`routing_next = proposal_generation_queue`, oldest first. [Part 2](./RFP_RESPONSE.md) moves the ticket to
+`drafting` when it takes it. The payload doesn't require opening the PDF:
 
 ```json
 {"contract_version": 1, "ticket_id": "...", "rfp_id": "...", "routing_next": "proposal_generation_queue",

@@ -13,7 +13,7 @@ HIGH_WORDS, HIGH_FOG = 2000, 17
 MEDIUM_WORDS, MEDIUM_FOG = 600, 12
 
 
-def _ensure_tokenizer() -> None:
+def ensure_tokenizer() -> None:
     import nltk
 
     try:
@@ -38,7 +38,7 @@ def readability_metrics(markdown: str) -> dict[str, Any]:
         "flesch_kincaid_grade": None, "gunning_fog": None, "flesch_reading_ease": None, "note": None,
     }
     try:
-        _ensure_tokenizer()
+        ensure_tokenizer()
         from readability import Readability
 
         r = Readability(markdown)

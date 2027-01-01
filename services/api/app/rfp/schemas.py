@@ -21,6 +21,7 @@ class TicketSummary(BaseModel):
     original_filename: str
     client_name: Optional[str]
     error: Optional[str]  # set when the analysis failed or stalled; it can then be retried
+    routing_next: Optional[str]
     created_at: datetime
     updated_at: datetime
 
@@ -53,6 +54,10 @@ class SectionOut(BaseModel):
     key_aspects: list[str]
     figures: dict[str, Optional[str]]
     open_questions: list[str]
+    generation_status: Optional[str]
+    draft_content: Optional[str]
+    evaluation_results: Optional[dict[str, Any]]
+    approval_status: Optional[str]
 
 
 class TicketDetail(TicketSummary):
@@ -61,4 +66,3 @@ class TicketDetail(TicketSummary):
     metadata: Optional[MetadataOut]
     sections: list[SectionOut]
     synthesis: Optional[dict[str, Any]]
-    routing_next: Optional[str]

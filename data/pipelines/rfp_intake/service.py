@@ -22,8 +22,8 @@ HANDOFF_VERSION = 1
 # down). Longer than the job's time limit plus its retries.
 STALLED_AFTER = timedelta(minutes=45)
 
-GENERIC_ERROR = "The analysis could not be completed. Try again; if it keeps failing, contact the technical team."
-STALLED_ERROR = "The analysis stopped before finishing. Try again."
+GENERIC_ERROR = "The process could not be completed. Try again; if it keeps failing, contact the technical team."
+STALLED_ERROR = "The process stopped before finishing. Try again."
 
 
 class TicketNotRetryable(Exception):
@@ -140,11 +140,21 @@ def _save(ticket_id: str, engine: Engine, state: dict[str, Any], markdown_path: 
     return status.value
 
 
+def is_running(ticket: Ticket) -> bool:
+    """A background job (Part 1 analysis or Part 2 drafting) still has to finish this ticket.
+    `under_evaluation` is also where a ticket with every draft approved by the evaluators waits for
+    Part 3: routing_next tells them apart."""
+    if ticket.status == TicketStatus.ANALYZING:
+        return True
+    return (ticket.status in (TicketStatus.DRAFTING, TicketStatus.UNDER_EVALUATION)
+            and ticket.routing_next == ROUTING_NEXT)
+
+
 def record_failure(ticket_id: str, engine: Engine, message: str = GENERIC_ERROR) -> None:
-    """Make a failed analysis visible on the ticket. The status stays `analyzing`."""
+    """Make a failed job visible on the ticket. The status doesn't change."""
     with Session(engine) as session:
         ticket = session.exec(select(Ticket).where(Ticket.ticket_id == ticket_id).with_for_update()).one_or_none()
-        if ticket is None or ticket.status != TicketStatus.ANALYZING:
+        if ticket is None or not is_running(ticket):
             return
         ticket.pipeline_error = message
         ticket.updated_at = utcnow()
@@ -152,8 +162,8 @@ def record_failure(ticket_id: str, engine: Engine, message: str = GENERIC_ERROR)
 
 
 def current_error(ticket: Ticket) -> str | None:
-    """Why an `analyzing` ticket isn't progressing, or None."""
-    if ticket.status != TicketStatus.ANALYZING:
+    """Why a running ticket isn't progressing, or None."""
+    if not is_running(ticket):
         return None
     if ticket.pipeline_error:
         return ticket.pipeline_error
@@ -164,7 +174,7 @@ def current_error(ticket: Ticket) -> str | None:
 
 
 def prepare_retry(session: Session, ticket_id: str) -> Ticket | None:
-    """Clear the error so the analysis can be queued again. None if the ticket doesn't exist."""
+    """Clear the error so its job can be queued again. None if the ticket doesn't exist."""
     ticket = session.exec(select(Ticket).where(Ticket.ticket_id == ticket_id).with_for_update()).one_or_none()
     if ticket is None:
         return None
