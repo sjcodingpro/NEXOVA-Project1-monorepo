@@ -1,4 +1,4 @@
-"""/rfp endpoints: upload is quick and only queues, tickets are readable, failures can be retried."""
+"""/rfp endpoints and jobs: requests only queue work, tickets are readable, failures can be retried."""
 import os
 import sys
 from pathlib import Path
@@ -27,7 +27,9 @@ def rfp(tmp_path, monkeypatch, isolated_db, make_user, auth_headers):
     monkeypatch.setattr(database, "engine", engine)
     monkeypatch.setenv("RFP_RAW_DIR", str(tmp_path / "raw"))
     queued = []
+    proposals = []
     monkeypatch.setattr(router_module.run_intake_task, "delay", queued.append)
+    monkeypatch.setattr(router_module.run_response_task, "delay", proposals.append)
 
     def session():
         with Session(engine) as s:
@@ -39,7 +41,8 @@ def rfp(tmp_path, monkeypatch, isolated_db, make_user, auth_headers):
     user_id, _, _ = make_user()
     client = TestClient(app, headers=auth_headers(user_id))
     return SimpleNamespace(client=client, queued=queued, app=app, engine=engine, raw=tmp_path / "raw",
-                           task=router_module.run_intake_task)
+                           task=router_module.run_intake_task, proposals=proposals,
+                           proposal_task=router_module.run_response_task)
 
 
 def upload(rfp, content=None, name="request.pdf"):
@@ -49,7 +52,7 @@ def upload(rfp, content=None, name="request.pdf"):
 def test_every_route_needs_a_session(rfp):
     anonymous = TestClient(rfp.app)
     for method, path in (("GET", "/rfp/tickets"), ("POST", "/rfp/tickets"), ("GET", "/rfp/tickets/x"),
-                         ("POST", "/rfp/tickets/x/retry")):
+                         ("POST", "/rfp/tickets/x/retry"), ("POST", "/rfp/tickets/x/proposal")):
         assert anonymous.request(method, path).status_code == 401, path
 
 
@@ -71,28 +74,82 @@ def test_only_pdfs_up_to_10_mb(rfp, monkeypatch):
     assert rfp.queued == [] and rfp.client.get("/rfp/tickets").json() == []
 
 
-def test_worker_task_completes_the_ticket(rfp, monkeypatch):
+def test_finished_analysis_goes_straight_on_to_the_proposal(rfp, monkeypatch):
     from rfp_fakes import VANTEX, install
 
     install(monkeypatch, VANTEX)
     ticket_id = upload(rfp).json()["ticket_id"]
     assert rfp.task.apply(args=[ticket_id]).get() == "intake_complete"
     body = rfp.client.get(f"/rfp/tickets/{ticket_id}").json()
-    assert body["status"] == "intake_complete" and body["client_name"] == "Vantex Retail Group, S.A."
-    assert body["metadata"]["currency"] == "EUR" and len(body["status_history"]) == 2
+    assert body["client_name"] == "Vantex Retail Group, S.A." and body["metadata"]["currency"] == "EUR"
+    assert [e["status"] for e in body["status_history"]] == ["analyzing", "intake_complete", "drafting"]
+    assert rfp.proposals == [ticket_id]
     assert {s["department_id"]: s["contact"] for s in body["sections"]} == {
         "seleccion": "Talent Selection Operations — Javier Almeida", "capacitacion": "Corporate Training — Elena Vargas"}
     assert body["routing_next"] == "proposal_generation_queue"
     assert rfp.client.post(f"/rfp/tickets/{ticket_id}/retry").status_code == 409
 
 
-def test_failed_analysis_is_visible_and_can_be_retried(rfp, monkeypatch):
+@pytest.fixture
+def no_dead_letters(monkeypatch):
     import app.celery_app as celery_module
-    from rfp_fakes import install
 
     monkeypatch.setattr(celery_module.redis.Redis, "from_url",
                         staticmethod(lambda url: SimpleNamespace(rpush=lambda *a: None)))
     monkeypatch.setattr(celery_module.record_failure, "apply_async", lambda *a, **k: None)
+
+
+def analysed(rfp, monkeypatch, **replies):
+    """A ticket whose proposal is queued, with the scripted model ready to write it."""
+    from rfp_fakes import RESPONSE, VANTEX, install, install_facts
+
+    install_facts(monkeypatch)
+    install(monkeypatch, {**VANTEX, **RESPONSE, **replies})
+    ticket_id = upload(rfp).json()["ticket_id"]
+    rfp.task.apply(args=[ticket_id]).get()
+    return ticket_id
+
+
+def test_proposal_job_stores_drafts_and_evaluations(rfp, monkeypatch):
+    ticket_id = analysed(rfp, monkeypatch)
+    assert rfp.proposal_task.apply(args=[ticket_id]).get() == "under_evaluation"
+    body = rfp.client.get(f"/rfp/tickets/{ticket_id}").json()
+    assert body["status"] == "under_evaluation" and body["routing_next"] == "approval_queue"
+    for section in body["sections"]:
+        assert section["draft_content"].startswith("## ") and section["generation_status"] == "passed"
+        assert section["evaluation_results"]["overall_pass"] and section["approval_status"] == "pending"
+    for action in ("proposal", "retry"):
+        assert rfp.client.post(f"/rfp/tickets/{ticket_id}/{action}").status_code == 409
+
+
+def test_waiting_ticket_can_be_started_by_hand_once(rfp, monkeypatch):
+    import app.rfp.tasks as tasks
+
+    def boom(ticket_id):
+        raise RuntimeError("database hiccup")
+
+    with monkeypatch.context() as patch:
+        patch.setattr(tasks, "start_response", boom)
+        ticket_id = analysed(rfp, monkeypatch)
+    assert rfp.client.get(f"/rfp/tickets/{ticket_id}").json()["status"] == "intake_complete"
+    started = rfp.client.post(f"/rfp/tickets/{ticket_id}/proposal")
+    assert started.status_code == 202 and started.json()["status"] == "drafting"
+    assert rfp.client.post(f"/rfp/tickets/{ticket_id}/proposal").status_code == 409
+    assert rfp.proposals == [ticket_id]
+
+
+def test_failed_proposal_is_visible_and_retried_as_a_proposal(rfp, monkeypatch, no_dead_letters):
+    ticket_id = analysed(rfp, monkeypatch, write_seleccion=RuntimeError("secret gateway detail"))
+    assert rfp.proposal_task.apply(args=[ticket_id]).failed()
+    body = rfp.client.get(f"/rfp/tickets/{ticket_id}").json()
+    assert body["status"] in ("drafting", "under_evaluation") and "secret" not in body["error"]
+    assert rfp.client.post(f"/rfp/tickets/{ticket_id}/retry").status_code == 202
+    assert rfp.proposals == [ticket_id, ticket_id] and rfp.queued == [ticket_id]
+
+
+def test_failed_analysis_is_visible_and_can_be_retried(rfp, monkeypatch, no_dead_letters):
+    from rfp_fakes import install
+
     model = install(monkeypatch, {"classifier": RuntimeError("secret gateway detail")})
     ticket_id = upload(rfp).json()["ticket_id"]
     assert rfp.task.apply(args=[ticket_id]).failed()
@@ -118,3 +175,4 @@ def test_broker_down_returns_503_and_marks_the_ticket(rfp, monkeypatch):
 def test_unknown_ticket_is_404(rfp):
     assert rfp.client.get("/rfp/tickets/nope").status_code == 404
     assert rfp.client.post("/rfp/tickets/nope/retry").status_code == 404
+    assert rfp.client.post("/rfp/tickets/nope/proposal").status_code == 404

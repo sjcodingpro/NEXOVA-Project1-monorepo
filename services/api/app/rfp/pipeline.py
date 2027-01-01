@@ -1,4 +1,4 @@
-"""Loads data/pipelines/rfp_intake, which lives outside services/api. No agent logic here."""
+"""Loads data/pipelines/rfp_intake and rfp_response, which live outside services/api. No agent logic here."""
 import os
 import sys
 from pathlib import Path
@@ -13,6 +13,12 @@ def intake_service():
     if str(_REPO_ROOT) not in sys.path:
         sys.path.insert(0, str(_REPO_ROOT))
     from data.pipelines.rfp_intake import service
+    return service
+
+
+def response_service():
+    intake_service()  # puts the repo root on the path
+    from data.pipelines.rfp_response import service
     return service
 
 

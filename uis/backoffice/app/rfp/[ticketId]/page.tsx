@@ -3,8 +3,9 @@
 import { useCallback, useState } from "react";
 import { useParams } from "next/navigation";
 import Link from "next/link";
+import RfpProposal from "@/components/RfpProposal";
 import RfpStatusBadge from "@/components/RfpStatusBadge";
-import { getRfpTicket, retryRfpTicket } from "@/lib/rfp-api";
+import { getRfpTicket, retryRfpTicket, startRfpProposal } from "@/lib/rfp-api";
 import {
   COMPLEXITY_LABELS,
   DEADLINE_LABELS,
@@ -13,6 +14,7 @@ import {
   HQ_LABELS,
   formatDateTime,
   isInProgress,
+  isProposalRunning,
   statusLabel,
 } from "@/lib/rfp-labels";
 import { usePolling } from "@/lib/usePolling";
@@ -22,19 +24,19 @@ export default function RfpTicketPage() {
   const { ticketId } = useParams<{ ticketId: string }>();
   const load = useCallback(() => getRfpTicket(ticketId), [ticketId]);
   const { data: ticket, error, refresh } = usePolling(load, isInProgress);
-  const [retrying, setRetrying] = useState(false);
-  const [retryError, setRetryError] = useState<string | null>(null);
+  const [starting, setStarting] = useState(false);
+  const [startError, setStartError] = useState<string | null>(null);
 
-  async function retry() {
-    setRetrying(true);
-    setRetryError(null);
+  async function start(job: (id: string) => Promise<unknown>) {
+    setStarting(true);
+    setStartError(null);
     try {
-      await retryRfpTicket(ticketId);
+      await job(ticketId);
     } catch (err) {
-      setRetryError(err instanceof Error ? err.message : "The analysis could not be started.");
+      setStartError(err instanceof Error ? err.message : "The process could not be started.");
     } finally {
       await refresh();
-      setRetrying(false);
+      setStarting(false);
     }
   }
 
@@ -65,15 +67,22 @@ export default function RfpTicketPage() {
 
           {isInProgress(ticket) && (
             <p className="mt-6 text-sm text-slate-400">
-              The document is being analyzed. This can take a few minutes, and this page updates by itself.
+              {isProposalRunning(ticket)
+                ? "The proposal is being written and checked."
+                : "The document is being analyzed."}{" "}
+              This can take a few minutes, and this page updates by itself.
             </p>
           )}
           {ticket.error && (
             <div role="alert" className="mt-6 rounded-lg border border-red-900 bg-red-950/40 px-5 py-4 text-sm text-red-200">
               <p>{ticket.error}</p>
-              {retryError && retryError !== ticket.error && <p className="mt-1">{retryError}</p>}
-              <button onClick={() => void retry()} disabled={retrying} className="mt-3 underline disabled:opacity-50">
-                {retrying ? "Starting…" : "Try again"}
+              {startError && startError !== ticket.error && <p className="mt-1">{startError}</p>}
+              <button
+                onClick={() => void start(retryRfpTicket)}
+                disabled={starting}
+                className="mt-3 underline disabled:opacity-50"
+              >
+                {starting ? "Starting…" : "Try again"}
               </button>
             </div>
           )}
@@ -86,6 +95,19 @@ export default function RfpTicketPage() {
               </p>
             </div>
           )}
+          {ticket.status === "intake_complete" && !ticket.error && (
+            <div className="mt-6 text-sm">
+              <button
+                onClick={() => void start(startRfpProposal)}
+                disabled={starting}
+                className="rounded-lg bg-sky-600 px-4 py-2 font-medium text-white hover:bg-sky-500 disabled:opacity-50"
+              >
+                {starting ? "Starting…" : "Write the proposal"}
+              </button>
+              {startError && <p role="alert" className="mt-2 text-red-300">{startError}</p>}
+            </div>
+          )}
+          <RfpProposal sections={ticket.sections} />
           {ticket.synthesis && <Result ticket={ticket} synthesis={ticket.synthesis} />}
         </>
       )}

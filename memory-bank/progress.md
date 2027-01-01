@@ -263,3 +263,16 @@
 - Decision: Part 2/3 columns of DepartmentSection already exist (nullable): `create_all` never alters a table.
 - Gotcha: `[tool.uv] required-environments` keeps an onnxruntime (via markitdown) that installs on Intel macOS.
 - Gotcha: Celery worker on macOS outside Docker needs `FORKED_BY_MULTIPROCESSING=1`, never set it for the API.
+
+## RFP response and evaluation — Milestone 9 Part 2 (`feature/rfp-response-generation`, 2027-01-01)
+
+- [x] `data/pipelines/rfp_response/`: a generator per department, 3 parallel evaluators, feedback loop (3 attempts max),
+      ticket service, Part 3 handoff (`approval_queue`). Design in `docs/rfp/RFP_RESPONSE.md`
+- [x] Celery task `rfp.run_response` (starts after the intake), `POST /rfp/tickets/{id}/proposal`, retry by stage
+- [x] Backoffice ticket page shows drafts, checks and the needs-human-review notice
+- [x] Real model, Docker and Supabase: 1 upload and 1 existing ticket through the UI, both passed on the first attempt
+- Decision: BRIEFING has no "drafts ready" status, so a passing ticket stays `under_evaluation`; `routing_next` tells it apart.
+- Decision: `create_tables` adds the columns listed in `ADDED_COLUMNS`, because `create_all` never alters a table.
+- Gotcha: nltk deadlocks when two threads import it at once. Import it at module level, before the graph starts.
+- Gotcha: models write "90-day" with a non-breaking hyphen; the rules normalise typography first.
+- Open: Part 3 (owner approval, arbitration, final document).

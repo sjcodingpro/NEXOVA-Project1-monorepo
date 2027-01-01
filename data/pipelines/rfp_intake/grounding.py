@@ -14,7 +14,7 @@ _WORDS = {
     30: "thirty treinta", 40: "forty cuarenta", 50: "fifty cincuenta", 60: "sixty sesenta",
     70: "seventy setenta", 80: "eighty ochenta", 90: "ninety noventa", 100: "hundred cien ciento",
 }
-_WORD_TO_NUMBER = {w: str(n) for n, words in _WORDS.items() for w in words.split()}
+WORD_TO_NUMBER = {w: str(n) for n, words in _WORDS.items() for w in words.split()}
 _SPANISH_ONLY = {"once"}  # also an English adverb: counted in sources, never held against an output
 
 
@@ -34,8 +34,8 @@ def _normalise(number: str) -> str:
 def numbers_in(text: str, *, source: bool = False) -> set[str]:
     found = {_normalise(m) for m in _NUMBER.findall(text)}
     for word in re.findall(r"[a-z]+", fold(text)):
-        if word in _WORD_TO_NUMBER and (source or word not in _SPANISH_ONLY):
-            found.add(_WORD_TO_NUMBER[word])
+        if word in WORD_TO_NUMBER and (source or word not in _SPANISH_ONLY):
+            found.add(WORD_TO_NUMBER[word])
     return found
 
 

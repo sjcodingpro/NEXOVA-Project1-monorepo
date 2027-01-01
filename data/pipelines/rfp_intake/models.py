@@ -5,7 +5,7 @@ import uuid
 from datetime import date, datetime, timezone
 from typing import Any, Optional
 
-from sqlalchemy import DDL, JSON, Column, DateTime, Text, UniqueConstraint, event
+from sqlalchemy import DDL, JSON, Column, DateTime, Text, UniqueConstraint, event, inspect
 from sqlalchemy.dialects.postgresql import JSONB
 from sqlmodel import Field, SQLModel
 
@@ -69,6 +69,8 @@ class Ticket(SQLModel, table=True):
     # Handoff to Part 2: which queue, and everything it needs without the PDF.
     routing_next: Optional[str] = Field(default=None, index=True)
     handoff: Optional[dict[str, Any]] = Field(default=None, sa_column=_json())
+    # Handoff to Part 3: every department's draft with its evaluation.
+    approval_handoff: Optional[dict[str, Any]] = Field(default=None, sa_column=_json())
     created_at: datetime = Field(default_factory=utcnow, sa_column=_timestamp())
     updated_at: datetime = Field(default_factory=utcnow, sa_column=_timestamp())
 
@@ -86,9 +88,11 @@ class DepartmentSection(SQLModel, table=True):
     key_aspects: list[str] = Field(default_factory=list, sa_column=_json())
     figures: dict[str, Any] = Field(default_factory=dict, sa_column=_json())
     open_questions: list[str] = Field(default_factory=list, sa_column=_json())
-    # Written by Parts 2 and 3. They exist now because create_all() never alters a table.
+    # Part 2. generation_status: drafting | under_evaluation | passed | needs_human_review.
+    generation_status: Optional[str] = None
     draft_content: Optional[str] = Field(default=None, sa_column=Column(Text))
     evaluation_results: Optional[dict[str, Any]] = Field(default=None, sa_column=_json())
+    # Part 2 leaves it as "pending"; the rest is written by Part 3.
     approval_status: Optional[str] = None
     approver: Optional[str] = None
     approved_at: Optional[datetime] = Field(default=None, sa_column=_timestamp(nullable=True))
@@ -103,6 +107,18 @@ for _table in TABLES:
                  .execute_if(dialect="postgresql"))
 
 
+# create_all() never alters a table: columns added after Part 1 was deployed are listed here.
+ADDED_COLUMNS = [(Ticket.__table__, Ticket.__table__.c.approval_handoff),
+                 (DepartmentSection.__table__, DepartmentSection.__table__.c.generation_status)]
+
+
 def create_tables(engine) -> None:
-    """Create the missing RFP tables. Never changes an existing one."""
+    """Create the missing RFP tables, and add the nullable columns that older ones lack."""
     SQLModel.metadata.create_all(engine, tables=TABLES)
+    existing = inspect(engine)
+    for table, column in ADDED_COLUMNS:
+        if column.name not in {c["name"] for c in existing.get_columns(table.name)}:
+            kind = column.type.compile(engine.dialect)
+            optional = "IF NOT EXISTS " if engine.dialect.name == "postgresql" else ""
+            with engine.begin() as connection:
+                connection.execute(DDL(f"ALTER TABLE {table.name} ADD COLUMN {optional}{column.name} {kind}"))

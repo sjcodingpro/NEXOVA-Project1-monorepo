@@ -98,8 +98,11 @@ services:
     environment:
       CELERY_BROKER_URL: redis://redis:6379/0
       RAG_REPO_ROOT: /repo
+      # The proposal generators read Nexova's prices and policies from the knowledge base.
+      QDRANT_URL: http://qdrant:6333
     depends_on:
       - redis
+      - qdrant
     networks:
       - nexova-network
 
