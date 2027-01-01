@@ -78,7 +78,7 @@ The result is stored in `rfp_department_sections.evaluation_results`, next to `d
 
 ## Handoff to Part 3
 
-`service.pending_approvals(session)` returns the `approval_handoff` of every ticket in `approval_queue`, oldest
+[Part 3](./RFP_APPROVAL.md) takes the ticket when its job ends. `service.pending_approvals(session)` returns the `approval_handoff` of every ticket in `approval_queue`, oldest
 first. Provisional sections are included and listed:
 
 ```json

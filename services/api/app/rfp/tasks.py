@@ -6,7 +6,7 @@ from sqlmodel import Session
 
 from app import database
 from app.celery_app import MAX_ATTEMPTS, DeadLetterTask, celery_app
-from app.rfp.pipeline import intake_service, response_service
+from app.rfp.pipeline import intake_service, produce_service, response_service
 
 logger = logging.getLogger("celery.app.tasks")
 
@@ -14,7 +14,7 @@ QUEUE_ERROR = "The process could not be started. Try again in a few minutes."
 
 
 class TicketTask(DeadLetterTask):
-    """A job whose only argument is the ticket id."""
+    """A job whose first argument is the ticket id."""
 
     def on_failure(self, exc, task_id, args, kwargs, einfo):
         """Retries used up: show it on the ticket, so it doesn't look as if it were still running."""
@@ -25,7 +25,7 @@ class TicketTask(DeadLetterTask):
         super().on_failure(exc, task_id, args, kwargs, einfo)
 
 
-def _run(task, job, ticket_id: str) -> str:
+def _run(task, job, ticket_id: str):
     attempt = task.request.retries + 1
     try:
         return job(ticket_id, database.engine)
@@ -56,8 +56,34 @@ def run_intake_task(self, ticket_id: str) -> str:
 
 @celery_app.task(name="rfp.run_response", **LIMITS)
 def run_response_task(self, ticket_id: str) -> str:
-    """Part 2: drafts and evaluates the proposal sections. Returns the ticket's status."""
-    return _run(self, response_service().run_response, ticket_id)
+    """Part 2: drafts and evaluates the proposal sections. Returns the ticket's status. The drafts
+    then go to their owners."""
+    status = _run(self, response_service().run_response, ticket_id)
+    try:
+        start_approvals(ticket_id)
+    except produce_service().NotReadyForApproval:
+        pass  # this job was delivered twice
+    except Exception:  # the drafts are saved: the approvals can still be opened by hand
+        logger.exception("rfp: could not open the approvals of ticket %s", ticket_id)
+    return status
+
+
+@celery_app.task(name="rfp.advance_approval", **LIMITS)
+def advance_approval_task(self, ticket_id: str, department: str) -> None:
+    """Part 3: moves one department's branch on from its checkpoint, until it waits for its owner."""
+    service = produce_service()
+    affected = _run(self, lambda ticket, engine: service.advance(ticket, department, engine, self.request.id), ticket_id)
+    for other in affected:  # sent back by the arbitration
+        queue(advance_approval_task, ticket_id, other)
+
+
+def start_approvals(ticket_id: str) -> bool:
+    """Open the approvals of a ticket that Part 2 handed over. False if it doesn't exist."""
+    with Session(database.engine) as session:
+        departments = produce_service().open_approvals(session, ticket_id)
+    for department in departments or ():
+        queue(advance_approval_task, ticket_id, department)
+    return departments is not None
 
 
 def start_response(ticket_id: str):
@@ -70,9 +96,9 @@ def start_response(ticket_id: str):
     return ticket
 
 
-def queue(task, ticket_id: str) -> None:
+def queue(task, ticket_id: str, *args: str) -> None:
     try:
-        task.delay(ticket_id)
+        task.delay(ticket_id, *args)
     except Exception:
         intake_service().record_failure(ticket_id, database.engine, QUEUE_ERROR)
         raise

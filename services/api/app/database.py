@@ -69,7 +69,8 @@ if not DATABASE_URL:
         "(Transaction pooler, URI type) to .env."
     )
 
-engine = create_engine(DATABASE_URL, echo=False)
+# pool_pre_ping: Supabase closes idle connections, and a stale one would fail the next request.
+engine = create_engine(DATABASE_URL, echo=False, pool_pre_ping=True)
 
 
 def init_inventory_db() -> None:

@@ -1,4 +1,4 @@
-"""Loads data/pipelines/rfp_intake and rfp_response, which live outside services/api. No agent logic here."""
+"""Loads data/pipelines/rfp_intake, rfp_response and rfp_produce, which live outside services/api. No agent logic here."""
 import os
 import sys
 from pathlib import Path
@@ -22,8 +22,16 @@ def response_service():
     return service
 
 
+def produce_service():
+    intake_service()
+    from data.pipelines.rfp_produce import service
+    return service
+
+
 def init_rfp_db(engine) -> None:
     """Create the RFP tables in Supabase if they don't exist yet."""
     intake_service()
     from data.pipelines.rfp_intake.models import create_tables
+    from data.pipelines.rfp_produce.checkpointer import create_checkpoint_tables
     create_tables(engine)
+    create_checkpoint_tables(engine)

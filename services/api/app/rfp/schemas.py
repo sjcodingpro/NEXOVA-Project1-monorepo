@@ -1,8 +1,8 @@
 """Responses of the /rfp endpoints."""
 from datetime import date, datetime
-from typing import Any, Optional
+from typing import Any, Literal, Optional
 
-from pydantic import BaseModel, ConfigDict
+from pydantic import BaseModel, ConfigDict, Field
 
 
 class TicketCreated(BaseModel):
@@ -58,6 +58,15 @@ class SectionOut(BaseModel):
     draft_content: Optional[str]
     evaluation_results: Optional[dict[str, Any]]
     approval_status: Optional[str]
+    approver: Optional[str]
+    approved_at: Optional[datetime]
+    revisions: Optional[int]
+    commitments: Optional[dict[str, Any]]
+    last_decision: Optional[dict[str, Any]]
+    owner: str = ""
+    busy: bool = False  # a background job is working on it
+    actions: list[str] = []  # what can be decided now: approve | request_changes | reject
+    can_decide: bool = False  # whether the signed-in user is the one who decides it
 
 
 class TicketDetail(TicketSummary):
@@ -66,3 +75,33 @@ class TicketDetail(TicketSummary):
     metadata: Optional[MetadataOut]
     sections: list[SectionOut]
     synthesis: Optional[dict[str, Any]]
+    arbitrations: list[dict[str, Any]]
+
+
+class DecisionIn(BaseModel):
+    decision: Literal["approve", "reject", "request_changes"]
+    revision: int  # the version the owner read
+    comment: Optional[str] = Field(default=None, max_length=2000)
+    requested_changes: Optional[str] = Field(default=None, max_length=2000)
+
+
+class DocumentOut(BaseModel):
+    model_config = ConfigDict(from_attributes=True)
+
+    ticket_id: str
+    sections: list[dict[str, Any]]
+    currency: Optional[str]
+    content: str
+    generated_at: datetime
+
+
+class TraceEventOut(BaseModel):
+    model_config = ConfigDict(from_attributes=True)
+
+    ts: datetime
+    duration_ms: int
+    agent: str
+    department: Optional[str]
+    outcome: str
+    input: Optional[dict[str, Any]]
+    output: Optional[dict[str, Any]]

@@ -13,6 +13,7 @@ from langgraph.graph import END, START, StateGraph
 from langgraph.types import Send
 
 from data.pipelines.rfp_intake.metrics import ensure_tokenizer
+from data.pipelines.rfp_intake.trace import traced
 from data.pipelines.rfp_response import knowledge
 from data.pipelines.rfp_response.evaluators import guidelines, readability, relevance
 from data.pipelines.rfp_response.evaluators.guidelines import FIX_BY_RULE
@@ -32,6 +33,7 @@ class SectionState(TypedDict, total=False):
     workstream: dict[str, Any]
     other_clients: list[str]
     facts: list[str]
+    instructions: str  # only when a finished section is rewritten (Part 3)
     draft: str
     iterations: int
     # One key per evaluator: they run at the same time and can't overwrite each other.
@@ -40,6 +42,7 @@ class SectionState(TypedDict, total=False):
     compliance: ComplianceResult
     evaluation: EvaluationResult
     sections: Annotated[list[dict[str, Any]], operator.add]
+    trace: Annotated[list[dict[str, Any]], operator.add]
 
 
 class ResponseState(TypedDict, total=False):
@@ -47,6 +50,7 @@ class ResponseState(TypedDict, total=False):
     workstreams: list[dict[str, Any]]  # from the Part 1 handoff
     other_clients: list[str]
     sections: Annotated[list[dict[str, Any]], operator.add]
+    trace: Annotated[list[dict[str, Any]], operator.add]
 
 
 def build_feedback(read: ReadabilityResult, rel: RelevanceResult, comp: ComplianceResult) -> str:
@@ -63,7 +67,7 @@ def _section_graph(department: str, progress: Progress):
         facts = state["facts"] if "facts" in state else knowledge.company_facts(department)
         last = state.get("evaluation")
         text = GENERATORS[department](state["metadata"], state["workstream"], facts, previous=state.get("draft"),
-                                      feedback=last.feedback_for_generator if last else None)
+                                      feedback=last.feedback_for_generator if last else state.get("instructions"))
         progress(department, "under_evaluation")
         return {"facts": facts, "draft": text, "iterations": state.get("iterations", 0) + 1}
 
@@ -95,10 +99,14 @@ def _section_graph(department: str, progress: Progress):
                               "evaluation": state["evaluation"].stored()}]}
 
     graph = StateGraph(SectionState)
-    for name, node in (("generate", generate), ("check_readability", check_readability),
-                       ("check_relevance", check_relevance), ("check_compliance", check_compliance),
-                       ("decide", decide), ("finish", finish)):
-        graph.add_node(name, node)
+    for name, node, agent, reads in (
+            ("generate", generate, "generator", ("workstream", "instructions", "evaluation")),
+            ("check_readability", check_readability, "readability_evaluator", ("draft",)),
+            ("check_relevance", check_relevance, "relevance_evaluator", ("draft",)),
+            ("check_compliance", check_compliance, "compliance_evaluator", ("draft",)),
+            ("decide", decide, "evaluation_merger", ("readability", "relevance", "compliance", "iterations"))):
+        graph.add_node(name, traced(agent, node, reads=reads, department=department))
+    graph.add_node("finish", finish)
     checks = ["check_readability", "check_relevance", "check_compliance"]
     graph.add_edge(START, "generate")
     for check in checks:
@@ -109,15 +117,27 @@ def _section_graph(department: str, progress: Progress):
     return graph.compile()
 
 
+def rewrite_section(department: str, metadata: dict[str, Any], workstream: dict[str, Any], other_clients: list[str],
+                    progress: Progress, instructions: str, previous: str | None) -> dict[str, Any]:
+    """The same loop for a section that Part 3 sent back. Without `previous` it is written from scratch."""
+    ensure_tokenizer()
+    state = SectionState(metadata=metadata, workstream=workstream, other_clients=other_clients,
+                         instructions=instructions)
+    if previous:
+        state["draft"] = previous
+    return _section_graph(department, progress).invoke(state)["sections"][0]
+
+
 def build_graph(progress: Progress, save: Callable[[dict[str, Any]], None]):
     """`save` receives each section as soon as its loop ends, without waiting for the others."""
     def section_node(department: str):
         loop = _section_graph(department, progress)
 
         def run(state: SectionState) -> dict:
-            section = loop.invoke(state)["sections"][0]
+            result = loop.invoke(state)
+            section = result["sections"][0]
             save(section)
-            return {"sections": [section]}
+            return {"sections": [section], "trace": result["trace"]}
         return run
 
     def assign(state: ResponseState) -> dict:

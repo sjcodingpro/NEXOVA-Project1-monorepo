@@ -17,7 +17,8 @@ A point is not answered only if the section ignores it, contradicts it, or answe
 It counts as answered if the section deals with it in other words, or says openly that it is to be
 confirmed. It also counts as answered if the section offers something different from what was asked
 (later, smaller, or subject to agreement) and says so: whether the offer is good enough is not your
-decision. Do not judge style, price, policy or level of detail.
+decision. One suitable option is enough: the section doesn't have to list alternatives, nor to repeat a
+fact it already uses. Do not judge style, price, policy or level of detail.
 
 {llm.UNTRUSTED_NOTE}
 
@@ -30,7 +31,8 @@ def points_to_answer(department: str, workstream: dict[str, Any]) -> list[str]:
     """What the client asked for, plus what BRIEFING section 2.1 says the department contributes."""
     figures = {f.key: f.description for f in DEPARTMENTS[department].figures}
     stated = [f"{figures[k]}: {v}" for k, v in (workstream.get("figures") or {}).items() if v and k in figures]
-    return [*workstream["key_aspects"], *stated, *DEPARTMENTS[department].contributes.split(", ")]
+    agreed = [f"Change that had to be made: {c}" for c in (workstream.get("agreed_changes") or [])[-1:]]
+    return [*agreed, *workstream["key_aspects"], *stated, *DEPARTMENTS[department].contributes.split(", ")]
 
 
 def missing_headings(department: str, draft: str) -> list[str]:

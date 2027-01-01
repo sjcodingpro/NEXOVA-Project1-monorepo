@@ -9,6 +9,7 @@ from sqlmodel import Session, col, select
 from data.pipelines.rfp_intake.briefing import APPROVAL_QUEUE, DEPARTMENTS, ROUTING_NEXT, TicketStatus
 from data.pipelines.rfp_intake.models import DepartmentSection, RFPMetadata, Ticket, utcnow
 from data.pipelines.rfp_intake.service import is_running
+from data.pipelines.rfp_intake.trace import recording
 
 HANDOFF_VERSION = 1
 PASSED = "passed"
@@ -19,16 +20,21 @@ class NotReadyForProposal(Exception):
     """Part 1 hasn't handed this ticket over, or Part 2 already took it."""
 
 
-def _locked(session: Session, ticket_id: str) -> Ticket | None:
+def locked(session: Session, ticket_id: str) -> Ticket | None:
     return session.exec(select(Ticket).where(Ticket.ticket_id == ticket_id).with_for_update()).one_or_none()
 
 
-def _sections(session: Session, ticket_id: str) -> list[DepartmentSection]:
+def sections_of(session: Session, ticket_id: str) -> list[DepartmentSection]:
     return list(session.exec(select(DepartmentSection).where(DepartmentSection.ticket_id == ticket_id)
                              .order_by(col(DepartmentSection.id))).all())
 
 
-def _set_status(ticket: Ticket, status: TicketStatus) -> None:
+def other_clients(session: Session, client: str | None) -> list[str]:
+    """Clients of other tickets: a proposal can't name them as references."""
+    return [n for n in session.exec(select(RFPMetadata.client_name).distinct()).all() if n and n != client]
+
+
+def set_status(ticket: Ticket, status: TicketStatus) -> None:
     ticket.updated_at = utcnow()
     if ticket.status != status:
         ticket.status = status.value
@@ -37,13 +43,13 @@ def _set_status(ticket: Ticket, status: TicketStatus) -> None:
 
 def claim(session: Session, ticket_id: str) -> Ticket | None:
     """Take a ticket that Part 1 marked ready. Only one caller can. None if it doesn't exist."""
-    ticket = _locked(session, ticket_id)
+    ticket = locked(session, ticket_id)
     if ticket is None:
         return None
     if ticket.status != TicketStatus.INTAKE_COMPLETE or ticket.routing_next != ROUTING_NEXT or not ticket.handoff:
         raise NotReadyForProposal
     ticket.pipeline_error = None
-    _set_status(ticket, TicketStatus.DRAFTING)
+    set_status(ticket, TicketStatus.DRAFTING)
     session.commit()
     session.refresh(ticket)
     return ticket
@@ -61,25 +67,24 @@ def run_response(ticket_id: str, engine: Engine) -> str:
         if ticket.status == TicketStatus.ANALYZING or not is_running(ticket):
             return ticket.status
         handoff = ticket.handoff
-        finished = {s.department_id for s in _sections(session, ticket_id) if s.generation_status in FINISHED}
-        other_clients = [n for n in session.exec(select(RFPMetadata.client_name).distinct()).all()
-                         if n and n != handoff["metadata"].get("client_name")]
+        finished = {s.department_id for s in sections_of(session, ticket_id) if s.generation_status in FINISHED}
+        others = other_clients(session, handoff["metadata"].get("client_name"))
 
     def progress(department: str, stage: str) -> None:
         with Session(engine) as session:
-            ticket = _locked(session, ticket_id)
-            sections = _sections(session, ticket_id)
+            ticket = locked(session, ticket_id)
+            sections = sections_of(session, ticket_id)
             for section in sections:
                 if section.department_id == department:
                     section.generation_status = stage
             drafting = any(s.generation_status == TicketStatus.DRAFTING for s in sections)
-            _set_status(ticket, TicketStatus.DRAFTING if drafting else TicketStatus.UNDER_EVALUATION)
+            set_status(ticket, TicketStatus.DRAFTING if drafting else TicketStatus.UNDER_EVALUATION)
             session.commit()
 
     def save(result: dict[str, Any]) -> None:
         with Session(engine) as session:
-            ticket = _locked(session, ticket_id)
-            section = next(s for s in _sections(session, ticket_id) if s.department_id == result["department"])
+            ticket = locked(session, ticket_id)
+            section = next(s for s in sections_of(session, ticket_id) if s.department_id == result["department"])
             section.draft_content = result["draft"]
             section.evaluation_results = result["evaluation"]
             section.generation_status = (PASSED if result["evaluation"]["overall_pass"]
@@ -90,18 +95,19 @@ def run_response(ticket_id: str, engine: Engine) -> str:
 
     pending = [w for w in handoff["workstreams"] if w["department"] not in finished]
     if pending:
-        build_graph(progress, save).invoke({"metadata": handoff["metadata"], "workstreams": pending,
-                                            "other_clients": other_clients, "sections": []})
+        with recording(ticket_id, engine):
+            build_graph(progress, save).invoke({"metadata": handoff["metadata"], "workstreams": pending,
+                                                "other_clients": others, "sections": []})
     return _hand_over(ticket_id, engine)
 
 
 def _hand_over(ticket_id: str, engine: Engine) -> str:
     """Synthesis: one package with an assignment per department, provisional drafts included."""
     with Session(engine) as session:
-        ticket = _locked(session, ticket_id)
+        ticket = locked(session, ticket_id)
         if not is_running(ticket):  # a duplicate delivery finished first
             return ticket.status
-        sections = _sections(session, ticket_id)
+        sections = sections_of(session, ticket_id)
         unfinished = [s.department_id for s in sections if s.generation_status not in FINISHED]
         if unfinished:
             raise RuntimeError(f"sections without a result: {', '.join(unfinished)}")
@@ -119,7 +125,7 @@ def _hand_over(ticket_id: str, engine: Engine) -> str:
         ticket.routing_next = APPROVAL_QUEUE
         ticket.pipeline_error = None
         # BRIEFING has no "drafts ready" status: without provisional drafts it stays under_evaluation.
-        _set_status(ticket, TicketStatus.NEEDS_HUMAN_REVIEW if provisional else TicketStatus.UNDER_EVALUATION)
+        set_status(ticket, TicketStatus.NEEDS_HUMAN_REVIEW if provisional else TicketStatus.UNDER_EVALUATION)
         session.commit()
         return ticket.status
 

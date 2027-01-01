@@ -17,6 +17,7 @@ from langgraph.types import Send
 from data.pipelines.rfp_intake import convert, metrics
 from data.pipelines.rfp_intake.agents import classifier, metadata, orchestrator, synthesizer
 from data.pipelines.rfp_intake.agents.workers import WORKERS
+from data.pipelines.rfp_intake.trace import traced
 
 
 class IntakeState(TypedDict, total=False):
@@ -30,6 +31,7 @@ class IntakeState(TypedDict, total=False):
     unmapped_requests: list[str]
     analyses: Annotated[list[dict[str, Any]], operator.add]  # the workers add to it in parallel
     synthesis: dict[str, Any]
+    trace: Annotated[list[dict[str, Any]], operator.add]
 
 
 class WorkerInput(TypedDict):
@@ -83,12 +85,12 @@ def synthesize_node(state: IntakeState) -> dict:
 
 def build_graph():
     graph = StateGraph(IntakeState)
-    graph.add_node("convert", convert_node)
-    graph.add_node("measure", measure_node)
-    graph.add_node("classify", classify_node)
-    graph.add_node("extract_metadata", metadata_node)
-    graph.add_node("orchestrate", orchestrate_node)
-    graph.add_node("synthesize", synthesize_node)
+    graph.add_node("convert", traced("pdf_converter", convert_node, reads=("pdf_path",)))
+    graph.add_node("measure", traced("readability_meter", measure_node, reads=("markdown",)))
+    graph.add_node("classify", traced("classifier", classify_node, reads=("markdown",)))
+    graph.add_node("extract_metadata", traced("metadata_extractor", metadata_node, reads=("markdown",)))
+    graph.add_node("orchestrate", traced("intake_orchestrator", orchestrate_node, reads=("classifier", "markdown")))
+    graph.add_node("synthesize", traced("intake_synthesizer", synthesize_node, reads=("metadata", "analyses")))
     graph.add_edge(START, "convert")
     graph.add_edge("convert", "measure")
     graph.add_edge("measure", "classify")
@@ -96,7 +98,7 @@ def build_graph():
     graph.add_edge("extract_metadata", "orchestrate")
     workers = [f"worker_{department}" for department in WORKERS]
     for department, name in zip(WORKERS, workers):
-        graph.add_node(name, _worker_node(department))
+        graph.add_node(name, traced("intake_worker", _worker_node(department), reads=("extract",), department=department))
         graph.add_edge(name, "synthesize")
     graph.add_conditional_edges("orchestrate", fan_out, workers)
     graph.add_edge("synthesize", END)

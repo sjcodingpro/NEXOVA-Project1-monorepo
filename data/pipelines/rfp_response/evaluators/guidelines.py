@@ -28,7 +28,7 @@ class Context(NamedTuple):
     other_clients: list[str]
 
 
-def _sentences(text: str) -> list[str]:
+def sentences(text: str) -> list[str]:
     return [s for s in re.split(r"(?<=[.!?;])\s+|\n+", text) if s.strip()]
 
 
@@ -38,14 +38,14 @@ _NEGATED = re.compile(r"\b(do(es)? not|don't|doesn't|cannot|can't|will not|won't
 
 # --- rules -------------------------------------------------------------------------------------
 def guarantee(draft: str, ctx: Context) -> str | None:
-    for s in _sentences(draft):
+    for s in sentences(draft):
         if re.search(r"\b90[\s-]*days?\b|\bninety[\s-]*days?\b", s, re.I) and re.search(r"satisfaction", s, re.I) \
                 and re.search(r"guarantee", s, re.I) and not _NEGATED.search(s):
             return None
     return f"The {GUARANTEE_DAYS}-day satisfaction guarantee is not stated."
 
 
-_CURRENCY = {"EUR": re.compile(r"\bEUR\b|€|\beuros?\b", re.I),
+CURRENCY_PATTERNS = {"EUR": re.compile(r"\bEUR\b|€|\beuros?\b", re.I),
              "USD": re.compile(r"\bUSD\b|\$|\bdollars?\b", re.I),
              "another currency": re.compile(r"\b(GBP|MXN|CHF)\b|£|\bpounds?\b|\bpesos?\b", re.I)}
 
@@ -55,38 +55,43 @@ def currency(draft: str, ctx: Context) -> str | None:
     if not hq:
         return "The client's headquarters are unknown, so the currency (EUR or USD) can't be decided."
     expected = CURRENCY_BY_HQ[ClientHQ(hq)]
-    wrong = [name for name, pattern in _CURRENCY.items() if name != expected and pattern.search(draft)]
+    wrong = [name for name, pattern in CURRENCY_PATTERNS.items() if name != expected and pattern.search(draft)]
     if wrong:
         return f"It mentions {', '.join(wrong)}. A client headquartered in {hq} is quoted only in {expected}."
-    if not _CURRENCY[expected].search(draft):
+    if not CURRENCY_PATTERNS[expected].search(draft):
         return f"The currency is not stated. Pricing for this client is in {expected}."
     return None
 
 
 _DURATION = re.compile(r"\b(\d+|[a-z]+)(?:\s*(?:-|–|to|or)\s*(\d+|[a-z]+))?[\s-]+(business |working |calendar )?"
                        r"(day|week|month)s?\b", re.I)
-_BUSINESS_DAYS = {"day": 1.0, "week": 5.0, "month": 21.0}
+_DAYS_PER_UNIT = {"day": 1.0, "week": 5.0, "month": 21.0}
 _CLOSING = re.compile(r"time[\s-]to[\s-](close|hire|fill)|\bclos(e|es|ed|ing)\b|\bfill(ed|ing)?\b|\bhir(e|es|ed|ing)\b|"
                       r"\bplace(d|ment|ments)\b|\bin (post|place)\b", re.I)
 _NOT_CLOSING = re.compile(r"guarantee|replace|leav|install?ment|billed|invoice|%|not (be )?(shorter|less)|minimum|"
                           r"at least", re.I)
 
 
+def business_days(text: str) -> list[float]:
+    """Every duration in the text, in business days. A range counts as its shortest end."""
+    found = []
+    for first, _, kind, unit in _DURATION.findall(text):
+        number = first if first.isdigit() else WORD_TO_NUMBER.get(first.lower())
+        if number is None:
+            continue
+        days = float(number) * _DAYS_PER_UNIT[unit.lower()]
+        found.append(days * 5 / 7 if kind.strip().lower() == "calendar" else days)
+    return found
+
+
 def closing_times(draft: str) -> list[tuple[float, str]]:
     """(shortest business days, text) of each statement about when a role is closed."""
     found = []
-    for sentence in _sentences(draft):
+    for sentence in sentences(draft):
         for clause in re.split(r",|\band\b|\bthen\b|\bbut\b", sentence):
             if not _CLOSING.search(clause) or _NOT_CLOSING.search(clause):
                 continue
-            for first, _, kind, unit in _DURATION.findall(clause):
-                number = first if first.isdigit() else WORD_TO_NUMBER.get(first.lower())
-                if number is None:
-                    continue
-                days = float(number) * _BUSINESS_DAYS[unit.lower()]
-                if kind.strip().lower() == "calendar":
-                    days *= 5 / 7
-                found.append((days, clause.strip(" -*")))
+            found += [(days, clause.strip(" -*")) for days in business_days(clause)]
     return found
 
 
@@ -99,7 +104,7 @@ def time_to_close(draft: str, ctx: Context) -> str | None:
 
 
 def support_sla(draft: str, ctx: Context) -> str | None:
-    for s in _sentences(draft):
+    for s in sentences(draft):
         if re.search(r"\b(24|twenty-four)[\s-]*(hours?|h)\b", s, re.I) and re.search(r"respon|\bSLA\b", s, re.I) \
                 and not _NEGATED.search(s):
             return None
@@ -132,7 +137,7 @@ def client_names(draft: str, ctx: Context) -> str | None:
 
 
 def _allowed_numbers(ctx: Context) -> set[str]:
-    brief = json.dumps([ctx.workstream.get(k) for k in ("key_aspects", "figures", "open_questions")]
+    brief = json.dumps([ctx.workstream.get(k) for k in ("key_aspects", "figures", "open_questions", "agreed_changes")]
                        + [ctx.metadata], ensure_ascii=False)
     from_facts = numbers_in("\n".join(ctx.facts), source=True)
     allowed = numbers_in(brief, source=True) | from_facts
@@ -180,7 +185,11 @@ FIX_BY_RULE = {r.id: r.fix for r in RULES}
 _TYPOGRAPHY = str.maketrans({"\u2010": "-", "\u2011": "-", "\u00a0": " ", "\u202f": " ", "\u2009": " "})
 
 
+def plain_typography(text: str) -> str:
+    return text.translate(_TYPOGRAPHY)
+
+
 def evaluate(draft: str, ctx: Context) -> ComplianceResult:
-    draft = draft.translate(_TYPOGRAPHY)
+    draft = plain_typography(draft)
     broken = [(r.id, v) for r in RULES if ctx.department in r.departments and (v := r.check(draft, ctx))]
     return ComplianceResult(**{"pass": not broken}, rule_ids=[i for i, _ in broken], violations=[v for _, v in broken])
