@@ -243,3 +243,20 @@
       threshold to its definition and usage (file:line), env vars, tests/CI, conventions and known gaps.
 - Line-number links (`#L..`) go stale when code moves: update the README's §6 table when changing a listed constant.
 - Open: `README.es.md` still has the old template text and needs translating from the new `README.md`.
+
+## RFP intake and routing — Milestone 9 Part 1 (`feature/rfp-intake`, 2027-01-01)
+
+- [x] `data/pipelines/rfp_intake/`: its own LangGraph graph (convert → measure → classify → metadata → orchestrator →
+      parallel department workers → synthesizer), SQLModel tables, ticket service, Part 2 handoff
+- [x] `services/api/app/rfp/`: `POST /rfp/tickets` (202), list, detail, retry; Celery task `rfp.run_intake`
+- [x] Backoffice `/rfp` and `/rfp/[ticketId]` with 3 s polling; labels in `lib/rfp-labels.ts`
+- [x] BRIEFING and sample PDFs in `docs/rfp/`; design in `docs/rfp/RFP_INTAKE.md`
+- [x] Tests with a scripted model; browser rehearsal with the 3 sample PDFs on a temporary PostgreSQL and stub model
+- [ ] **NOT DONE: real-model and Supabase verification.** The 4Geeks LLM key expired 2026-12-23 and the Supabase
+      project in `DATABASE_URL` no longer exists. Then run `RFP_LIVE_SMOKE=1`, upload the PDFs in the UI, and put
+      the real output in the PR.
+- Decision: a failed analysis keeps status `analyzing` plus `pipeline_error` (Part 1 has no "failed" status).
+- Decision: extracts are copied by paragraph id and figures are checked against the source, so agents can't invent them.
+- Decision: Part 2/3 columns of DepartmentSection already exist (nullable): `create_all` never alters a table.
+- Gotcha: `[tool.uv] required-environments` keeps an onnxruntime (via markitdown) that installs on Intel macOS.
+- Gotcha: Celery worker on macOS outside Docker needs `FORKED_BY_MULTIPROCESSING=1`, never set it for the API.

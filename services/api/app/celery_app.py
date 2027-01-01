@@ -26,7 +26,7 @@ celery_app = Celery(
     "nexova",
     broker=BROKER_URL,
     backend=RESULT_BACKEND,
-    include=["app.telemetry.tasks"],
+    include=["app.telemetry.tasks", "app.rfp.tasks"],
 )
 
 celery_app.conf.update(

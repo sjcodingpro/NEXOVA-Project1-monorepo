@@ -14,7 +14,7 @@ from fastapi import FastAPI, Request
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse
 
-from app.database import check_db_readable, init_inventory_db
+from app.database import check_db_readable, engine, init_inventory_db
 from app.incidents.router import router as incidents_router
 from app.suppliers.router import router as suppliers_router
 from app.auth.router import router as auth_router
@@ -26,6 +26,8 @@ from app.reporting.router import router as reporting_router
 from app.tasks.router import router as tasks_router
 from app.knowledge.router import router as knowledge_router
 from app.agent.router import router as agent_router
+from app.rfp.pipeline import init_rfp_db
+from app.rfp.router import router as rfp_router
 
 logger = logging.getLogger("nexova_api")
 
@@ -59,6 +61,7 @@ app.include_router(reporting_router)
 app.include_router(tasks_router)
 app.include_router(knowledge_router)
 app.include_router(agent_router)
+app.include_router(rfp_router)
 
 
 @app.on_event("startup")
@@ -73,6 +76,15 @@ def on_startup_init_inventory_schema() -> None:
         init_inventory_db()
     except Exception:
         logger.exception("Inventory DB (Supabase) unreachable at startup; inventory routes will fail until it's back")
+
+
+@app.on_event("startup")
+def on_startup_init_rfp_schema() -> None:
+    # Same approach as the inventory tables above, for the RFP intake tables.
+    try:
+        init_rfp_db(engine)
+    except Exception:
+        logger.exception("RFP tables could not be created at startup; RFP routes will fail until they are")
 
 
 @app.exception_handler(Exception)

@@ -1,0 +1,120 @@
+"""/rfp endpoints: upload is quick and only queues, tickets are readable, failures can be retried."""
+import os
+import sys
+from pathlib import Path
+from types import SimpleNamespace
+
+os.environ.setdefault("DATABASE_URL", "sqlite://")  # app.database refuses to import without it
+
+import pytest
+from fastapi import FastAPI
+from fastapi.testclient import TestClient
+from sqlmodel import Session, create_engine
+
+ROOT = Path(__file__).resolve().parents[3]
+sys.path.insert(0, str(ROOT / "tests" / "pipelines"))
+SAMPLE = ROOT / "docs" / "rfp" / "rfp-requests" / "nexova" / "nexova-request-1.pdf"
+
+
+@pytest.fixture
+def rfp(tmp_path, monkeypatch, isolated_db, make_user, auth_headers):
+    import app.database as database
+    import app.rfp.router as router_module
+    from app.rfp.pipeline import init_rfp_db
+
+    engine = create_engine(f"sqlite:///{tmp_path / 'rfp.db'}", connect_args={"check_same_thread": False})
+    init_rfp_db(engine)
+    monkeypatch.setattr(database, "engine", engine)
+    monkeypatch.setenv("RFP_RAW_DIR", str(tmp_path / "raw"))
+    queued = []
+    monkeypatch.setattr(router_module.run_intake_task, "delay", queued.append)
+
+    def session():
+        with Session(engine) as s:
+            yield s
+
+    app = FastAPI()
+    app.include_router(router_module.router)
+    app.dependency_overrides[database.get_db] = session
+    user_id, _, _ = make_user()
+    client = TestClient(app, headers=auth_headers(user_id))
+    return SimpleNamespace(client=client, queued=queued, app=app, engine=engine, raw=tmp_path / "raw",
+                           task=router_module.run_intake_task)
+
+
+def upload(rfp, content=None, name="request.pdf"):
+    return rfp.client.post("/rfp/tickets", files={"file": (name, content or SAMPLE.read_bytes(), "application/pdf")})
+
+
+def test_every_route_needs_a_session(rfp):
+    anonymous = TestClient(rfp.app)
+    for method, path in (("GET", "/rfp/tickets"), ("POST", "/rfp/tickets"), ("GET", "/rfp/tickets/x"),
+                         ("POST", "/rfp/tickets/x/retry")):
+        assert anonymous.request(method, path).status_code == 401, path
+
+
+def test_upload_answers_202_with_the_analysis_only_queued(rfp):
+    resp = upload(rfp, name="../../etc/Vantex RFP.pdf")
+    assert resp.status_code == 202
+    body = resp.json()
+    assert body["status"] == "analyzing" and rfp.queued == [body["ticket_id"]]
+    assert (rfp.raw / body["ticket_id"] / "source.pdf").read_bytes() == SAMPLE.read_bytes()
+    [listed] = rfp.client.get("/rfp/tickets").json()
+    assert listed["original_filename"] == "Vantex RFP.pdf" and listed["error"] is None
+
+
+def test_only_pdfs_up_to_10_mb(rfp, monkeypatch):
+    assert upload(rfp, b"PK\x03\x04 a docx", "request.pdf").status_code == 415
+    import app.rfp.router as router_module
+    monkeypatch.setattr(router_module, "MAX_PDF_BYTES", 100)
+    assert upload(rfp).status_code == 413
+    assert rfp.queued == [] and rfp.client.get("/rfp/tickets").json() == []
+
+
+def test_worker_task_completes_the_ticket(rfp, monkeypatch):
+    from rfp_fakes import VANTEX, install
+
+    install(monkeypatch, VANTEX)
+    ticket_id = upload(rfp).json()["ticket_id"]
+    assert rfp.task.apply(args=[ticket_id]).get() == "intake_complete"
+    body = rfp.client.get(f"/rfp/tickets/{ticket_id}").json()
+    assert body["status"] == "intake_complete" and body["client_name"] == "Vantex Retail Group, S.A."
+    assert body["metadata"]["currency"] == "EUR" and len(body["status_history"]) == 2
+    assert {s["department_id"]: s["contact"] for s in body["sections"]} == {
+        "seleccion": "Talent Selection Operations — Javier Almeida", "capacitacion": "Corporate Training — Elena Vargas"}
+    assert body["routing_next"] == "proposal_generation_queue"
+    assert rfp.client.post(f"/rfp/tickets/{ticket_id}/retry").status_code == 409
+
+
+def test_failed_analysis_is_visible_and_can_be_retried(rfp, monkeypatch):
+    import app.celery_app as celery_module
+    from rfp_fakes import install
+
+    monkeypatch.setattr(celery_module.redis.Redis, "from_url",
+                        staticmethod(lambda url: SimpleNamespace(rpush=lambda *a: None)))
+    monkeypatch.setattr(celery_module.record_failure, "apply_async", lambda *a, **k: None)
+    model = install(monkeypatch, {"classifier": RuntimeError("secret gateway detail")})
+    ticket_id = upload(rfp).json()["ticket_id"]
+    assert rfp.task.apply(args=[ticket_id]).failed()
+    assert len(model.calls) == 3
+    body = rfp.client.get(f"/rfp/tickets/{ticket_id}").json()
+    assert body["status"] == "analyzing" and body["error"] and "secret" not in body["error"]
+
+    assert rfp.client.post(f"/rfp/tickets/{ticket_id}/retry").status_code == 202
+    assert rfp.queued == [ticket_id, ticket_id]
+    assert rfp.client.get(f"/rfp/tickets/{ticket_id}").json()["error"] is None
+
+
+def test_broker_down_returns_503_and_marks_the_ticket(rfp, monkeypatch):
+    def boom(ticket_id):
+        raise ConnectionError("redis is down")
+
+    monkeypatch.setattr(rfp.task, "delay", boom)
+    assert upload(rfp).status_code == 503
+    [ticket] = rfp.client.get("/rfp/tickets").json()
+    assert ticket["status"] == "analyzing" and ticket["error"]
+
+
+def test_unknown_ticket_is_404(rfp):
+    assert rfp.client.get("/rfp/tickets/nope").status_code == 404
+    assert rfp.client.post("/rfp/tickets/nope/retry").status_code == 404

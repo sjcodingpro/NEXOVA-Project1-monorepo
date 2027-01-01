@@ -9,6 +9,9 @@ COPY --from=ghcr.io/astral-sh/uv:latest /uv /uvx /usr/local/bin/
 COPY pyproject.toml uv.lock ./
 RUN uv sync --frozen --no-install-project
 
+# Sentence tokenizer used by the RFP readability metrics
+RUN uv run --no-sync python -m nltk.downloader -d /usr/local/share/nltk_data punkt_tab
+
 COPY . .
 RUN uv sync --frozen
 
