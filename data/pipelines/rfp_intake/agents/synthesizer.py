@@ -15,8 +15,11 @@ You consolidate the analyses of several Nexova departments about one client requ
 team. They must understand the request without opening the original document.
 
 - summary: two or three English sentences: who the client is, what they want, and the key date.
-- by_department: for each department in the input, and no other, the list of things Sales must get
-  from that department for the proposal. Base them on its key aspects. Start each with a verb.
+- by_department: for each department in the input, and no other, what that department must deliver
+  so Sales can write the proposal: its contribution (`must_contribute`), made specific to this
+  request with its key aspects. Start each with a verb, e.g. "Estimate the time-to-close for the 3
+  analyst roles". These are deliverables from Nexova's own team, not questions for the client: what the RFP leaves out is
+  already listed elsewhere.
 - contradictions: places where two departments state incompatible facts about the same thing. Say
   what each one states. Do not choose between them. [] if there are none.
 
@@ -45,8 +48,10 @@ def synthesize(metadata: dict[str, Any], analyses: list[dict[str, Any]], unmappe
     analyses = sorted(analyses, key=lambda a: order.index(a["department"]))
     departments = [a["department"] for a in analyses]
     source = json.dumps({"metadata": {k: metadata.get(k) for k in _SUMMARY_METADATA},
-                         "departments": [{k: a[k] for k in ("department", "key_aspects", "figures",
-                                                            "open_questions")} for a in analyses]},
+                         "departments": [{"must_contribute": DEPARTMENTS[a["department"]].contributes}
+                                         | {"department": a["department"], "key_aspects": a["key_aspects"],
+                                            "figures": {k: v for k, v in a["figures"].items() if v}}
+                                         for a in analyses]},
                         ensure_ascii=False, indent=1)
     reply = llm.ask(SYSTEM, llm.document(source), SynthesizerReply)
 

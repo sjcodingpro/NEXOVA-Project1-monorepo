@@ -252,9 +252,9 @@
 - [x] Backoffice `/rfp` and `/rfp/[ticketId]` with 3 s polling; labels in `lib/rfp-labels.ts`
 - [x] BRIEFING and sample PDFs in `docs/rfp/`; design in `docs/rfp/RFP_INTAKE.md`
 - [x] Tests with a scripted model; browser rehearsal with the 3 sample PDFs on a temporary PostgreSQL and stub model
-- [ ] **NOT DONE: real-model and Supabase verification.** The 4Geeks LLM key expired 2026-12-23 and the Supabase
-      project in `DATABASE_URL` no longer exists. Then run `RFP_LIVE_SMOKE=1`, upload the PDFs in the UI, and put
-      the real output in the PR.
+- [x] Real model: the 3 sample PDFs give the BRIEFING's expected result (`RFP_LIVE_SMOKE=1`, 2027-01-01)
+- [ ] **NOT DONE: Supabase verification.** The host of the project in `DATABASE_URL` doesn't exist in DNS. Once it does:
+      upload the PDFs through the UI, check the rows, and put the output in the PR.
 - Decision: a failed analysis keeps status `analyzing` plus `pipeline_error` (Part 1 has no "failed" status).
 - Decision: extracts are copied by paragraph id and figures are checked against the source, so agents can't invent them.
 - Decision: Part 2/3 columns of DepartmentSection already exist (nullable): `create_all` never alters a table.

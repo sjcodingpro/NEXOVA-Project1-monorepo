@@ -42,6 +42,18 @@ def test_invented_figures_are_removed(monkeypatch, invented):
     assert any("not in the RFP" in q for q in out.open_questions)
 
 
+def test_a_missing_figure_is_asked_once(monkeypatch):
+    install(monkeypatch, {"soporte": {
+        "key_aspects": ["12 agents"], "figures": {"agents": "12"}, "open_questions": [
+            {"about": "volume", "question": "What is the expected contact volume?"},
+            {"about": "agents", "question": "Do the agents include supervisors?"},
+            {"about": "other", "question": "Which languages are needed?"}]}})
+    questions = WORKERS["soporte"](META, EXTRACT).open_questions
+    assert "What is the expected contact volume?" not in questions
+    assert "How many tickets or contacts per month should the team expect?" in questions
+    assert questions[-2:] == ["Do the agents include supervisors?", "Which languages are needed?"]
+
+
 def test_worker_with_nothing_supported_fails_instead_of_returning_an_empty_section(monkeypatch):
     install(monkeypatch, {"soporte": {"key_aspects": ["99 agents"], "figures": {}, "open_questions": []}})
     with pytest.raises(llm.ModelReplyError):

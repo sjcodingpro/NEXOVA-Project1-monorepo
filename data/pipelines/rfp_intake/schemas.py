@@ -48,11 +48,21 @@ class OrchestratorOutput(BaseModel):
     unmapped_requests: list[str] = Field(default_factory=list)
 
 
+class OpenQuestion(BaseModel):
+    about: str = "other"  # the figure it asks about, or "other"
+    question: str
+
+
 class WorkerReply(BaseModel):
     """What a worker agent returns. `workers.base` checks it and turns it into a WorkerOutput."""
     key_aspects: list[str] = Field(min_length=1)
     figures: dict[str, Optional[str]] = Field(default_factory=dict)
-    open_questions: list[str] = Field(default_factory=list)
+    open_questions: list[OpenQuestion] = Field(default_factory=list)
+
+    @field_validator("open_questions", mode="before")
+    @classmethod
+    def _questions(cls, value):
+        return [{"question": q} if isinstance(q, str) else q for q in value] if isinstance(value, list) else value
 
     @field_validator("figures", mode="before")
     @classmethod

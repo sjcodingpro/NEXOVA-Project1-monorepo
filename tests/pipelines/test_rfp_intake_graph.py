@@ -158,7 +158,7 @@ def test_orchestrator_reports_departments_that_do_not_exist(monkeypatch):
 
 
 def test_synthesizer_keeps_contradictions_and_rejects_invented_figures(monkeypatch):
-    install(monkeypatch, {"synthesizer": {
+    model = install(monkeypatch, {"synthesizer": {
         "summary": "They will pay 1 million.",
         "by_department": [{"department": "soporte", "needs": ["Invented"]},
                           {"department": "seleccion", "needs": ["Quote 77 hours"]}],
@@ -172,3 +172,6 @@ def test_synthesizer_keeps_contradictions_and_rejects_invented_figures(monkeypat
                                         "contact": "Talent Selection Operations — Javier Almeida"}]
     assert result["contradictions"] == ["Selection says May; Training says June."]
     assert result["unmapped_requests"] == ["Payroll"]
+    # It is told what the department contributes, and not the questions: it used to copy them as needs.
+    assert "consulting hours needed" in model.prompt_for("synthesizer")
+    assert "Q?" not in model.prompt_for("synthesizer")

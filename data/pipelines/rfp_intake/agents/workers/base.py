@@ -27,6 +27,8 @@ request that concern your department, so that {department.owner} can prepare the
 Rules:
 - Use only the metadata and the extract below. Never add a number, date, name or condition that is
   not there, and don't estimate one. What is missing goes in open_questions.
+- open_questions: each question once. "about" is the key of the figure it asks about, or "other".
+- Other departments handle the rest of the request. Don't ask about their services.
 - Do not commit Nexova to anything: you describe what the client asked for.
 - Write in English, in short sentences someone can act on.
 
@@ -35,7 +37,7 @@ Rules:
 Reply with only this JSON object:
 {{"key_aspects": ["what the client needs from this department"],
  "figures": {{"key": "value as stated in the extract, or null"}},
- "open_questions": ["what must be asked before quoting"]}}
+ "open_questions": [{{"about": "figure key or other", "question": "what must be asked before quoting"}}]}}
 
 "figures" must have exactly these keys:
 {figures}"""
@@ -74,7 +76,10 @@ def analyse(department: Department, focus: str, metadata: dict[str, Any], extrac
         figures[figure.key] = value
         if value is None:
             questions.append(figure.question)
-    questions += [q for q in reply.open_questions if not unsupported_numbers(q, source)]
+    # A missing figure already has its standard question above: skip the model's version of it.
+    missing = {key for key, value in figures.items() if value is None}
+    questions += [q.question for q in reply.open_questions
+                  if q.about not in missing and not unsupported_numbers(q.question, source)]
 
     if not aspects:
         raise llm.ModelReplyError(f"{department.id}: no key aspect is supported by the RFP.")
