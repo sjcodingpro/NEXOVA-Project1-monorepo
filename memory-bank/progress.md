@@ -253,8 +253,10 @@
 - [x] BRIEFING and sample PDFs in `docs/rfp/`; design in `docs/rfp/RFP_INTAKE.md`
 - [x] Tests with a scripted model; browser rehearsal with the 3 sample PDFs on a temporary PostgreSQL and stub model
 - [x] Real model: the 3 sample PDFs give the BRIEFING's expected result (`RFP_LIVE_SMOKE=1`, 2027-01-01)
-- [ ] **NOT DONE: Supabase verification.** The host of the project in `DATABASE_URL` doesn't exist in DNS. Once it does:
-      upload the PDFs through the UI, check the rows, and put the output in the PR.
+- [x] Supabase + real model: the 3 PDFs uploaded through the UI, rows and handoff checked (2027-01-01). API, worker and
+      UI ran on macOS with a stand-in Redis. Open: `docker compose up --build` has not been run with these changes.
+- Decision: the RFP tables enable row-level security on creation. Supabase publishes `public` tables through its web
+  API. Open: `assets`, `asset_entries`, `asset_exits` and `job_runs` still have it off.
 - Decision: a failed analysis keeps status `analyzing` plus `pipeline_error` (Part 1 has no "failed" status).
 - Decision: extracts are copied by paragraph id and figures are checked against the source, so agents can't invent them.
 - Decision: Part 2/3 columns of DepartmentSection already exist (nullable): `create_all` never alters a table.

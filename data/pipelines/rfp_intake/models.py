@@ -5,7 +5,7 @@ import uuid
 from datetime import date, datetime, timezone
 from typing import Any, Optional
 
-from sqlalchemy import JSON, Column, DateTime, Text, UniqueConstraint
+from sqlalchemy import DDL, JSON, Column, DateTime, Text, UniqueConstraint, event
 from sqlalchemy.dialects.postgresql import JSONB
 from sqlmodel import Field, SQLModel
 
@@ -95,6 +95,12 @@ class DepartmentSection(SQLModel, table=True):
 
 
 TABLES = [RFPMetadata.__table__, Ticket.__table__, DepartmentSection.__table__]
+
+# Supabase publishes every table of the public schema through its web API. With row-level security on
+# and no policy, only the backend (which connects as the owner) can read these client documents.
+for _table in TABLES:
+    event.listen(_table, "after_create", DDL("ALTER TABLE %(fullname)s ENABLE ROW LEVEL SECURITY")
+                 .execute_if(dialect="postgresql"))
 
 
 def create_tables(engine) -> None:
