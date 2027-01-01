@@ -11,7 +11,8 @@ from data.pipelines.rfp_intake.briefing import DEPARTMENTS, Department
 # Metadata a generator may use. The client's own budget is left out of the text by the prompt.
 SHARED_METADATA = ("client_name", "client_hq", "client_location", "currency", "deadline", "deadline_type",
                    "budget_range")
-WORKSTREAM_FIELDS = ("key_aspects", "figures", "open_questions")
+# agreed_changes: what the department's owner or the arbitration asked for in Part 3.
+WORKSTREAM_FIELDS = ("key_aspects", "figures", "open_questions", "agreed_changes")
 
 
 @dataclass(frozen=True)
@@ -23,7 +24,7 @@ class SectionFormat:
 
 def brief(metadata: dict[str, Any], workstream: dict[str, Any], facts: list[str]) -> str:
     """The Part 1 analysis and Nexova's facts. The PDF and its text are not here."""
-    analysis = {k: workstream.get(k) for k in WORKSTREAM_FIELDS}
+    analysis = {k: workstream[k] for k in WORKSTREAM_FIELDS if k in workstream}
     client = {k: metadata.get(k) for k in SHARED_METADATA}
     return (f"CLIENT\n{json.dumps(client, ensure_ascii=False, indent=1)}\n\n"
             f"WHAT THE CLIENT NEEDS FROM THIS DEPARTMENT\n{json.dumps(analysis, ensure_ascii=False, indent=1)}\n\n"
@@ -52,6 +53,8 @@ Rules for every section:
 - Under Guarantee, say that Nexova's standard 90-day satisfaction guarantee is included, and nothing
   about how it works: its terms are not in the brief. It is not the same as the replacement guarantee
   for headhunting.
+- If there are `agreed_changes`, the section must reflect them, in words meant for the client.
+  If two contradict each other, the last one counts. Never mention that a change was requested.
 - Address the client as "you". They will read this text.
 - Never name another client. Write for example "a retail-sector client".
 - Do not mention internal procedures, approvals, staff names, or the client's budget.

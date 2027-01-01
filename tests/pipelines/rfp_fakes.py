@@ -223,3 +223,67 @@ def section_input(department: str) -> tuple[dict, dict]:
     source, currency = (NUBESOFT, "USD") if department == "soporte" else (VANTEX, "EUR")
     return ({**source["metadata"], "currency": currency},
             {"department": department, "extract": "", **source[department]})
+
+
+# --- Part 3 -------------------------------------------------------------------------------------
+def training_that(line: str) -> str:
+    return DRAFTS["capacitacion"].replace("### Pricing", f"- Training {line}\n\n### Pricing")
+
+
+SEQUENCED_TRAINING = training_that("starts after the selection process closes.")
+# As the arbitration asks for it. In a first draft the figure would have no source, and Part 2 would refuse it.
+SEQUENCED_30 = training_that("starts after the selection process closes, no earlier than 30 business days after signing.")
+OWNERS = {"seleccion": "Javier Almeida", "capacitacion": "Elena Vargas", "soporte": "Roberto Díaz"}
+
+
+def drafted(engine, monkeypatch, number: int, **replies) -> tuple[str, ScriptedModel]:
+    """A ticket after Parts 1 and 2, with its approvals just opened: (ticket id, scripted model)."""
+    from sqlmodel import Session
+
+    from data.pipelines.rfp_intake import service as intake
+    from data.pipelines.rfp_produce import service as produce
+    from data.pipelines.rfp_response import service as response
+
+    model = install(monkeypatch, {**(VANTEX if number == 1 else NUBESOFT), **RESPONSE,
+                                  "write_capacitacion": SEQUENCED_TRAINING, **replies})
+    with Session(engine) as session:
+        ticket_id = intake.create_ticket(session, sample(number).read_bytes(), sample(number).name, "1").ticket_id
+    intake.run_intake(ticket_id, engine)
+    with Session(engine) as session:
+        response.claim(session, ticket_id)
+    response.run_response(ticket_id, engine)
+    with Session(engine) as session:
+        produce.open_approvals(session, ticket_id)
+    return ticket_id, model
+
+
+def work(engine, ticket_id: str, *departments: str) -> None:
+    """Run the background jobs, and the ones they ask for, until only people are awaited."""
+    from sqlmodel import Session
+
+    from data.pipelines.rfp_produce import service as produce
+
+    if departments:
+        todo = list(departments)
+    else:
+        with Session(engine) as session:
+            todo = produce.unfinished(session, ticket_id)
+    while todo:
+        todo += produce.advance(ticket_id, todo.pop(0), engine, job_id="test")
+
+
+def answer(engine, ticket_id: str, department: str, decision: str = "approve", reason: str | None = None,
+           revision: int | None = None) -> None:
+    """What the API does when an owner decides. Nothing runs yet."""
+    from sqlmodel import Session
+
+    from data.pipelines.rfp_intake import service as intake
+    from data.pipelines.rfp_produce import service as produce
+
+    with Session(engine) as session:
+        if revision is None:
+            _, _, sections = intake.get_ticket(session, ticket_id)
+            revision = next(s.revisions for s in sections if s.department_id == department)
+        produce.decide(session, ticket_id, department, revision, decision, OWNERS[department],
+                       comment=reason if decision == "reject" else None,
+                       requested_changes=reason if decision == "request_changes" else None)

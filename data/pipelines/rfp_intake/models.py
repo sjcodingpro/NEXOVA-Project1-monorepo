@@ -71,6 +71,8 @@ class Ticket(SQLModel, table=True):
     handoff: Optional[dict[str, Any]] = Field(default=None, sa_column=_json())
     # Handoff to Part 3: every department's draft with its evaluation.
     approval_handoff: Optional[dict[str, Any]] = Field(default=None, sa_column=_json())
+    # Part 3: every conflict the arbitration node resolved, oldest first.
+    arbitrations: Optional[list[dict[str, Any]]] = Field(default=None, sa_column=_json())
     created_at: datetime = Field(default_factory=utcnow, sa_column=_timestamp())
     updated_at: datetime = Field(default_factory=utcnow, sa_column=_timestamp())
 
@@ -92,13 +94,45 @@ class DepartmentSection(SQLModel, table=True):
     generation_status: Optional[str] = None
     draft_content: Optional[str] = Field(default=None, sa_column=Column(Text))
     evaluation_results: Optional[dict[str, Any]] = Field(default=None, sa_column=_json())
-    # Part 2 leaves it as "pending"; the rest is written by Part 3.
+    # Part 3. approval_status: pending | approved | rejected | changes_requested.
     approval_status: Optional[str] = None
     approver: Optional[str] = None
     approved_at: Optional[datetime] = Field(default=None, sa_column=_timestamp(nullable=True))
+    revisions: Optional[int] = None  # rewrites asked for by the owner or by arbitration
+    commitments: Optional[dict[str, Any]] = Field(default=None, sa_column=_json())  # what the draft promises
+    pending_decision: Optional[dict[str, Any]] = Field(default=None, sa_column=_json())  # not applied yet
+    last_decision: Optional[dict[str, Any]] = Field(default=None, sa_column=_json())
+    job: Optional[dict[str, Any]] = Field(default=None, sa_column=_json())  # {"id", "until"}: who is working on it
 
 
-TABLES = [RFPMetadata.__table__, Ticket.__table__, DepartmentSection.__table__]
+class FinalDocument(SQLModel, table=True):
+    """The agreed proposal. One per ticket, written once every section is approved."""
+    __tablename__ = "rfp_final_documents"
+
+    ticket_id: str = Field(primary_key=True, foreign_key="rfp_tickets.ticket_id")
+    sections: list[dict[str, Any]] = Field(sa_column=_json())  # content plus who approved it and when
+    currency: Optional[str] = None
+    content: str = Field(sa_column=Column(Text, nullable=False))  # Markdown for the client
+    generated_at: datetime = Field(default_factory=utcnow, sa_column=_timestamp())
+
+
+class TraceEvent(SQLModel, table=True):
+    """One execution of one graph node, in any of the three parts."""
+    __tablename__ = "rfp_trace_events"
+
+    id: Optional[int] = Field(default=None, primary_key=True)
+    ticket_id: str = Field(foreign_key="rfp_tickets.ticket_id", index=True)
+    ts: datetime = Field(sa_column=_timestamp())  # when it started
+    duration_ms: int
+    agent: str
+    department: Optional[str] = None
+    outcome: str  # ok | paused | failed
+    input: Optional[dict[str, Any]] = Field(default=None, sa_column=_json())
+    output: Optional[dict[str, Any]] = Field(default=None, sa_column=_json())
+
+
+TABLES = [RFPMetadata.__table__, Ticket.__table__, DepartmentSection.__table__, FinalDocument.__table__,
+          TraceEvent.__table__]
 
 # Supabase publishes every table of the public schema through its web API. With row-level security on
 # and no policy, only the backend (which connects as the owner) can read these client documents.
@@ -109,7 +143,9 @@ for _table in TABLES:
 
 # create_all() never alters a table: columns added after Part 1 was deployed are listed here.
 ADDED_COLUMNS = [(Ticket.__table__, Ticket.__table__.c.approval_handoff),
-                 (DepartmentSection.__table__, DepartmentSection.__table__.c.generation_status)]
+                 (Ticket.__table__, Ticket.__table__.c.arbitrations),
+                 *((DepartmentSection.__table__, DepartmentSection.__table__.c[name]) for name in (
+                     "generation_status", "revisions", "commitments", "pending_decision", "last_decision", "job"))]
 
 
 def create_tables(engine) -> None:

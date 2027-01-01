@@ -6,8 +6,15 @@ export type RfpStatus =
   | "intake_complete"
   | "drafting"
   | "under_evaluation"
-  | "needs_human_review";
-export type RfpQueue = "proposal_generation_queue" | "approval_queue";
+  | "needs_human_review"
+  | "waiting_for_approval"
+  | "done";
+export type RfpQueue =
+  | "proposal_generation_queue"
+  | "approval_queue"
+  | "approval_processing"
+  | "department_owners";
+export type RfpAction = "approve" | "request_changes" | "reject";
 export type DepartmentId = "seleccion" | "capacitacion" | "soporte";
 
 export interface RfpTicketCreated {
@@ -71,7 +78,54 @@ export interface RfpSection {
   generation_status: "drafting" | "under_evaluation" | "passed" | "needs_human_review" | null;
   draft_content: string | null;
   evaluation_results: RfpEvaluation | null;
-  approval_status: "pending" | null;
+  approval_status: "pending" | "approved" | "rejected" | "changes_requested" | null;
+  approver: string | null;
+  approved_at: string | null;
+  revisions: number | null;
+  commitments: RfpCommitments | null;
+  last_decision: {
+    decision: RfpAction;
+    actor: string;
+    comment: string | null;
+    requested_changes: string | null;
+    conflict_id: string | null;
+  } | null;
+  owner: string;
+  busy: boolean;
+  actions: RfpAction[];
+  can_decide: boolean;
+}
+
+/** What a draft commits Nexova to. Each department has its own keys. */
+export interface RfpCommitments {
+  currencies: string[];
+  last_close_days?: number | null;
+  starts_after_selection?: boolean;
+  training_start_days?: number | null;
+  response_sla_hours?: number | null;
+  support_agents?: number | null;
+}
+
+export interface RfpArbitration {
+  conflict_id: string;
+  arbiter: string;
+  resolution: string;
+  departments: DepartmentId[];
+  at: string;
+}
+
+export interface RfpDocument {
+  content: string;
+  generated_at: string;
+  sections: { department: DepartmentId; approver: string; approved_at: string }[];
+}
+
+export interface RfpTraceEvent {
+  ts: string;
+  duration_ms: number;
+  agent: string;
+  department: DepartmentId | null;
+  outcome: "ok" | "paused" | "failed";
 }
 
 export interface RfpSynthesis {
@@ -93,4 +147,5 @@ export interface RfpTicketDetail extends RfpTicketSummary {
   metadata: RfpMetadata | null;
   sections: RfpSection[];
   synthesis: RfpSynthesis | null;
+  arbitrations: RfpArbitration[];
 }

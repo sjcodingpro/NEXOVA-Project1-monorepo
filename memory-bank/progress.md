@@ -276,3 +276,17 @@
 - Gotcha: nltk deadlocks when two threads import it at once. Import it at module level, before the graph starts.
 - Gotcha: models write "90-day" with a non-breaking hyphen; the rules normalise typography first.
 - Open: Part 3 (owner approval, arbitration, final document).
+
+## RFP approval and final document — Milestone 9 Part 3 (`feature/rfp-approval-completion`, 2027-01-01)
+
+- [x] `data/pipelines/rfp_produce/`: one checkpointed branch per department (`interrupt`), arbitration with the BRIEFING's
+      triggers and fixed arbiters, final document. Design in `docs/rfp/RFP_APPROVAL.md`
+- [x] Trace of every node in the three parts (`rfp_trace_events`, graph state)
+- [x] API: approvals, decision, document, trace; Celery task `rfp.advance_approval`; backoffice approval, document, history
+- [x] E2E: `tests/pipelines/test_rfp_e2e.py` (scripted model) and `scripts/rfp_e2e.py` (real model)
+- [x] Docker + Supabase with three owner accounts: a rewrite, both approvals, a worker restart while paused
+- Decision: one thread per department instead of parallel nodes in one thread, where a finished branch would still wait
+  for the others at the end of the step.
+- Decision: only the account in `RFP_APPROVERS` can decide. Every user has the same role, so roles can't tell owners apart.
+- Gotcha: checkpoint tables are created on API start and need RLS too (Supabase publishes public tables).
+- Gotcha: Supabase's transaction pooler doesn't support prepared statements: `prepare_threshold=None`.

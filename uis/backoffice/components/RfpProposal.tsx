@@ -1,3 +1,4 @@
+import RfpApproval from "@/components/RfpApproval";
 import SimpleMarkdown from "@/components/SimpleMarkdown";
 import { DEPARTMENT_LABELS, SECTION_LABELS } from "@/lib/rfp-labels";
 import type { RfpEvaluation, RfpSection } from "@/types/rfp";
@@ -9,11 +10,21 @@ const STYLES: Record<NonNullable<RfpSection["generation_status"]>, string> = {
   needs_human_review: "text-amber-300",
 };
 
-/** Each department's draft and what the automatic checks said about it. */
-export default function RfpProposal({ sections }: { sections: RfpSection[] }) {
+/** Each department's draft, what the automatic checks said about it, and its owner's decision. */
+export default function RfpProposal({
+  ticketId,
+  sections,
+  onDecided,
+}: {
+  ticketId: string;
+  sections: RfpSection[];
+  onDecided: () => Promise<void>;
+}) {
   const started = sections.filter((s) => s.generation_status);
   if (started.length === 0) return null;
-  const provisional = started.filter((s) => s.generation_status === "needs_human_review");
+  const provisional = started.filter(
+    (s) => s.generation_status === "needs_human_review" && s.approval_status !== "approved",
+  );
   return (
     <section className="mt-8">
       <h2 className="mb-3 text-sm font-medium uppercase tracking-wide text-slate-400">Proposal drafts</h2>
@@ -35,9 +46,10 @@ export default function RfpProposal({ sections }: { sections: RfpSection[] }) {
                 {SECTION_LABELS[section.generation_status!] ?? "Unknown status"}
               </span>
             </div>
+            <RfpApproval key={section.revisions ?? 0} ticketId={ticketId} section={section} onDecided={onDecided} />
             {section.evaluation_results && <Checks evaluation={section.evaluation_results} />}
             {section.draft_content && (
-              <details className="mt-3" open>
+              <details className="mt-3" open={section.approval_status !== "approved"}>
                 <summary className="cursor-pointer text-slate-400">Draft</summary>
                 <SimpleMarkdown text={section.draft_content} />
               </details>

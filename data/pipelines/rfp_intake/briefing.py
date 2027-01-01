@@ -6,13 +6,15 @@ from enum import StrEnum
 
 
 class TicketStatus(StrEnum):
-    """Part 1 and Part 2 statuses. Part 3 adds its own (BRIEFING section 2.3)."""
+    """BRIEFING section 2.3."""
     ANALYZING = "analyzing"
     DISCARDED = "discarded"
     INTAKE_COMPLETE = "intake_complete"
     DRAFTING = "drafting"
     UNDER_EVALUATION = "under_evaluation"
     NEEDS_HUMAN_REVIEW = "needs_human_review"
+    WAITING_FOR_APPROVAL = "waiting_for_approval"
+    DONE = "done"
 
 
 class ClientHQ(StrEnum):
@@ -25,6 +27,10 @@ CURRENCY_BY_HQ = {ClientHQ.SPAIN: "EUR", ClientHQ.MIAMI: "USD"}
 # ticket.routing_next: which part of the workflow takes the ticket next.
 ROUTING_NEXT = "proposal_generation_queue"  # Part 1 -> Part 2
 APPROVAL_QUEUE = "approval_queue"  # Part 2 -> Part 3
+APPROVALS_RUNNING = "approval_processing"  # Part 3: a background job has work to do
+OWNER_DECISION = "department_owners"  # Part 3: only people are awaited
+
+SALES_DIRECTOR = "Marcos Ibáñez"
 
 
 @dataclass(frozen=True)

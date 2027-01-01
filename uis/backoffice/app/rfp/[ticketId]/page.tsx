@@ -3,11 +3,14 @@
 import { useCallback, useState } from "react";
 import { useParams } from "next/navigation";
 import Link from "next/link";
+import RfpFinalDocument from "@/components/RfpFinalDocument";
 import RfpProposal from "@/components/RfpProposal";
 import RfpStatusBadge from "@/components/RfpStatusBadge";
-import { getRfpTicket, retryRfpTicket, startRfpProposal } from "@/lib/rfp-api";
+import RfpTrace from "@/components/RfpTrace";
+import { getRfpTicket, openRfpApprovals, retryRfpTicket, startRfpProposal } from "@/lib/rfp-api";
 import {
   COMPLEXITY_LABELS,
+  CONFLICT_LABELS,
   DEADLINE_LABELS,
   DEPARTMENT_LABELS,
   FIGURE_LABELS,
@@ -15,6 +18,7 @@ import {
   formatDateTime,
   isInProgress,
   isProposalRunning,
+  shouldPoll,
   statusLabel,
 } from "@/lib/rfp-labels";
 import { usePolling } from "@/lib/usePolling";
@@ -23,7 +27,7 @@ import type { RfpMetadata, RfpTicketDetail } from "@/types/rfp";
 export default function RfpTicketPage() {
   const { ticketId } = useParams<{ ticketId: string }>();
   const load = useCallback(() => getRfpTicket(ticketId), [ticketId]);
-  const { data: ticket, error, refresh } = usePolling(load, isInProgress);
+  const { data: ticket, error, refresh } = usePolling(load, shouldPoll);
   const [starting, setStarting] = useState(false);
   const [startError, setStartError] = useState<string | null>(null);
 
@@ -95,20 +99,38 @@ export default function RfpTicketPage() {
               </p>
             </div>
           )}
-          {ticket.status === "intake_complete" && !ticket.error && (
+          {ticket.status === "done" && <RfpFinalDocument ticketId={ticketId} />}
+          {(ticket.status === "intake_complete" || ticket.routing_next === "approval_queue") && !ticket.error && (
             <div className="mt-6 text-sm">
               <button
-                onClick={() => void start(startRfpProposal)}
+                onClick={() => void start(ticket.status === "intake_complete" ? startRfpProposal : openRfpApprovals)}
                 disabled={starting}
                 className="rounded-lg bg-sky-600 px-4 py-2 font-medium text-white hover:bg-sky-500 disabled:opacity-50"
               >
-                {starting ? "Starting…" : "Write the proposal"}
+                {starting
+                  ? "Starting…"
+                  : ticket.status === "intake_complete"
+                    ? "Write the proposal"
+                    : "Send to the department owners"}
               </button>
               {startError && <p role="alert" className="mt-2 text-red-300">{startError}</p>}
             </div>
           )}
-          <RfpProposal sections={ticket.sections} />
+          {ticket.arbitrations.length > 0 && (
+            <div className="mt-6 rounded-lg border border-slate-800 bg-slate-900/50 px-5 py-4 text-sm">
+              <h2 className="font-medium">Conflicts between departments</h2>
+              <ul className="mt-2 list-disc space-y-1 pl-4 text-slate-300">
+                {ticket.arbitrations.map((a) => (
+                  <li key={`${a.conflict_id}-${a.at}`}>
+                    {CONFLICT_LABELS[a.conflict_id] ?? "Conflict"}. {a.resolution} Arbiter: {a.arbiter}.
+                  </li>
+                ))}
+              </ul>
+            </div>
+          )}
+          <RfpProposal ticketId={ticketId} sections={ticket.sections} onDecided={refresh} />
           {ticket.synthesis && <Result ticket={ticket} synthesis={ticket.synthesis} />}
+          <RfpTrace ticketId={ticketId} />
         </>
       )}
     </div>

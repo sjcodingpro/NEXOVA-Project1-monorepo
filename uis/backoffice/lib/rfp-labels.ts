@@ -9,6 +9,8 @@ const STATUS_LABELS: Record<RfpStatus, string> = {
   drafting: "Writing the proposal",
   under_evaluation: "Checking the proposal",
   needs_human_review: "Needs human review",
+  waiting_for_approval: "Waiting for approval",
+  done: "Final document ready",
 };
 
 const BUSY = "border-sky-800 bg-sky-950/60 text-sky-300";
@@ -21,6 +23,8 @@ const STATUS_STYLES: Record<RfpStatus, string> = {
   drafting: BUSY,
   under_evaluation: BUSY,
   needs_human_review: "border-amber-800 bg-amber-950/60 text-amber-300",
+  waiting_for_approval: "border-amber-800 bg-amber-950/60 text-amber-300",
+  done: READY,
 };
 
 export type TicketState = Pick<RfpTicketSummary, "status" | "error" | "routing_next">;
@@ -33,7 +37,9 @@ function isDraftReady(ticket: TicketState): boolean {
 /** A failed job keeps its status in the API, with an error. */
 export function ticketBadge(ticket: TicketState): { label: string; style: string } {
   if (ticket.error) {
-    const label = ticket.status === "analyzing" ? "Analysis failed" : "Proposal failed";
+    const label =
+      { analyzing: "Analysis failed", waiting_for_approval: "Rewrite failed" }[ticket.status as string] ??
+      "Proposal failed";
     return { label, style: "border-red-900 bg-red-950/50 text-red-300" };
   }
   if (isDraftReady(ticket)) return { label: "Drafts ready for approval", style: READY };
@@ -50,6 +56,11 @@ export function statusLabel(status: RfpStatus): string {
 export function isInProgress(ticket: TicketState): boolean {
   if (ticket.error) return false;
   return ticket.status === "analyzing" || isProposalRunning(ticket);
+}
+
+/** Keep the page fresh: a job is running, or other owners may be deciding. */
+export function shouldPoll(ticket: TicketState): boolean {
+  return isInProgress(ticket) || ticket.status === "waiting_for_approval";
 }
 
 export function isProposalRunning(ticket: TicketState): boolean {
@@ -104,3 +115,41 @@ export const FIGURE_LABELS: Record<string, string> = {
 export function formatDateTime(iso: string): string {
   return new Date(iso).toLocaleString("en-GB", { dateStyle: "medium", timeStyle: "short" });
 }
+
+export const APPROVAL_LABELS: Record<NonNullable<RfpSection["approval_status"]>, string> = {
+  pending: "Waiting for approval",
+  approved: "Approved",
+  rejected: "Rejected",
+  changes_requested: "Changes requested",
+};
+
+// Trigger ids of BRIEFING section 7.
+export const CONFLICT_LABELS: Record<string, string> = {
+  "ttc-vs-training-window": "Training could start before the new hires are in place",
+  "support-sla-missing": "The 24-hour response time was missing",
+  "currency-mismatch": "A section was not in the client's currency",
+};
+
+export const AGENT_LABELS: Record<string, string> = {
+  pdf_converter: "Read the PDF",
+  readability_meter: "Measured the document",
+  classifier: "Decided whether it is an RFP",
+  metadata_extractor: "Extracted the client's details",
+  intake_orchestrator: "Assigned the departments",
+  intake_worker: "Analysed the department's part",
+  intake_synthesizer: "Summarised the analysis",
+  generator: "Wrote the draft",
+  readability_evaluator: "Checked that it is easy to read",
+  relevance_evaluator: "Checked that it answers the client",
+  compliance_evaluator: "Checked Nexova's rules",
+  evaluation_merger: "Put the checks together",
+  approval_request: "Asked the owner for approval",
+  department_owner: "Decision on the section",
+  approval_recorder: "Saved the decision",
+  section_reviser: "Rewrote the section",
+  conflict_detector: "Looked for conflicts between sections",
+  arbitration: "Applied the arbitration rule",
+  document_synthesizer: "Wrote the final document",
+};
+
+export const OUTCOME_LABELS: Record<string, string> = { ok: "Done", paused: "Waiting", failed: "Failed" };

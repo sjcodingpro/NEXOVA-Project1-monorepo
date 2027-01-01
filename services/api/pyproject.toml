@@ -27,6 +27,8 @@ dependencies = [
     "tzdata>=2026.5",
     "markitdown[pdf]>=0.1.10",
     "py-readability-metrics>=1.6.0",
+    "langgraph-checkpoint-postgres>=3.3.1",
+    "psycopg[binary]>=3.3.11",
 ]
 
 [project.scripts]
@@ -45,6 +47,7 @@ packages = ["app"]
 [dependency-groups]
 dev = [
     "httpx>=0.28.1",
+    "langgraph-checkpoint-sqlite>=3.2.0",
     "pytest>=9.1.1",
     "pytest-cov>=7.1.0",
 ]

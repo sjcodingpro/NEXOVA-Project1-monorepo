@@ -10,9 +10,10 @@ from typing import Any
 from sqlalchemy.engine import Engine
 from sqlmodel import Session, col, delete, select
 
-from data.pipelines.rfp_intake.briefing import ROUTING_NEXT, TicketStatus
+from data.pipelines.rfp_intake.briefing import APPROVALS_RUNNING, ROUTING_NEXT, TicketStatus
 from data.pipelines.rfp_intake.convert import UnreadableDocument
 from data.pipelines.rfp_intake.models import DepartmentSection, RFPMetadata, Ticket, new_id, utcnow
+from data.pipelines.rfp_intake.trace import recording
 
 logger = logging.getLogger("nexova.rfp_intake")
 
@@ -80,7 +81,8 @@ def run_intake(ticket_id: str, engine: Engine) -> str:
 
     markdown_path = pdf_path.with_name("document.md")
     try:
-        state = GRAPH.invoke({"pdf_path": str(pdf_path), "markdown_path": str(markdown_path), "analyses": []})
+        with recording(ticket_id, engine):
+            state = GRAPH.invoke({"pdf_path": str(pdf_path), "markdown_path": str(markdown_path), "analyses": []})
     except UnreadableDocument as exc:
         # Not `discarded`: nobody has decided that it isn't an RFP.
         record_failure(ticket_id, engine, str(exc))
@@ -141,11 +143,13 @@ def _save(ticket_id: str, engine: Engine, state: dict[str, Any], markdown_path: 
 
 
 def is_running(ticket: Ticket) -> bool:
-    """A background job (Part 1 analysis or Part 2 drafting) still has to finish this ticket.
+    """A background job still has to finish this ticket: Part 1, Part 2, or a rewrite in Part 3.
     `under_evaluation` is also where a ticket with every draft approved by the evaluators waits for
     Part 3: routing_next tells them apart."""
     if ticket.status == TicketStatus.ANALYZING:
         return True
+    if ticket.status == TicketStatus.WAITING_FOR_APPROVAL:
+        return ticket.routing_next == APPROVALS_RUNNING
     return (ticket.status in (TicketStatus.DRAFTING, TicketStatus.UNDER_EVALUATION)
             and ticket.routing_next == ROUTING_NEXT)
 

@@ -10,7 +10,7 @@ export default function SimpleMarkdown({ text }: { text: string }) {
         const heading = line.match(/^#{1,6}\s+(.*)$/);
         if (heading) {
           return (
-            <h4 key={i} className={`pt-3 font-semibold ${line.startsWith("### ") ? "" : "text-base"}`}>
+            <h4 key={i} className={`pt-3 font-semibold ${line.startsWith("# ") ? "text-lg" : line.startsWith("## ") ? "text-base" : ""}`}>
               {inline(heading[1])}
             </h4>
           );
