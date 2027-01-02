@@ -11,10 +11,18 @@ set -e
 
 trap 'kill -TERM "$WEBSITE_PID" "$BACKOFFICE_PID" 2>/dev/null' TERM INT
 
+if [ "$NODE_ENV" = production ]; then
+  WEBSITE="npm run serve"
+  BACKOFFICE="npm run start"
+else
+  WEBSITE="npm run dev"
+  BACKOFFICE="npm run dev"
+fi
+
 # website's own "dev" script (npm run watch & npm run serve) already
 # runs Tailwind's watcher and http-server bound to 0.0.0.0:3000 -- no
 # extra flags needed here.
-(cd /app/website && npm run dev) &
+(cd /app/website && $WEBSITE) &
 WEBSITE_PID=$!
 
 # backoffice's "dev" script is bare `next dev`, with no port or host
@@ -23,7 +31,7 @@ WEBSITE_PID=$!
 # versions, which is unreachable from outside the container even with
 # the port published; without -p 3001 it would default to 3000 and
 # collide with website above.
-(cd /app/backoffice && npm run dev -- -p 3001 -H 0.0.0.0) &
+(cd /app/backoffice && $BACKOFFICE -- -p 3001 -H 0.0.0.0) &
 BACKOFFICE_PID=$!
 
 wait "$WEBSITE_PID" "$BACKOFFICE_PID"

@@ -12,3 +12,6 @@ mcps/company-tools/logs/
 # RFPs uploaded through the backoffice, and their Markdown (client documents: never commit)
 data/raw/rfp/*
 !data/raw/rfp/.gitkeep
+
+# Production state on the server: accounts, traces, audit logs
+var/

@@ -16,6 +16,7 @@ export default function RegisterPage() {
   const [submitting, setSubmitting] = useState(false);
   const [fieldErrors, setFieldErrors] = useState<Record<string, string>>({});
   const [formError, setFormError] = useState<string | null>(null);
+  const [pending, setPending] = useState(false);
 
   function validate(): boolean {
     const errors: Record<string, string> = {};
@@ -32,13 +33,17 @@ export default function RegisterPage() {
 
     setSubmitting(true);
     try {
-      await registerUser({
+      const user = await registerUser({
         email,
         password,
         name: name || undefined,
         phone: phone || undefined,
         address: address || undefined,
       });
+      if (!user.is_active) {
+        setPending(true);
+        return;
+      }
       const result = await login({ email, password });
       setToken(result.access_token);
       router.push("/account/profile");
@@ -47,6 +52,20 @@ export default function RegisterPage() {
     } finally {
       setSubmitting(false);
     }
+  }
+
+  if (pending) {
+    return (
+      <div className="max-w-sm mx-auto px-6 py-16" role="status">
+        <h1 className="text-2xl font-semibold">Account created</h1>
+        <p className="text-slate-400 text-sm mt-2">
+          A Nexova administrator has to activate it before you can log in.
+        </p>
+        <Link href="/login" className="inline-block mt-6 text-sm text-slate-400 hover:text-slate-200">
+          Go to log in
+        </Link>
+      </div>
+    );
   }
 
   return (

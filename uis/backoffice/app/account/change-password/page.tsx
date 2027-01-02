@@ -1,6 +1,7 @@
 "use client";
 
 import { useState } from "react";
+import { setToken } from "@/lib/auth";
 import { changePassword } from "@/lib/auth-api";
 
 export default function ChangePasswordPage() {
@@ -27,7 +28,8 @@ export default function ChangePasswordPage() {
 
     setSubmitting(true);
     try {
-      await changePassword(currentPassword, newPassword);
+      // The old token stops working with the old password.
+      setToken((await changePassword(currentPassword, newPassword)).access_token);
       setSuccess(true);
       setCurrentPassword("");
       setNewPassword("");

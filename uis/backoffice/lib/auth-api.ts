@@ -91,8 +91,8 @@ export function resetPassword(token: string, new_password: string): Promise<Mess
 export function changePassword(
   current_password: string,
   new_password: string
-): Promise<MessageResponse> {
-  return apiFetch<MessageResponse>("/auth/change-password", {
+): Promise<MessageResponse & { access_token: string }> {
+  return apiFetch<MessageResponse & { access_token: string }>("/auth/change-password", {
     method: "POST",
     body: JSON.stringify({ current_password, new_password }),
   });

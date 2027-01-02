@@ -9,8 +9,9 @@
     "prepare:public": "rm -rf public && mkdir -p public && cp index.html application.html index.es.html application.es.html styles.css validation.js validation.es.js public/",
     "build:vercel": "npm run build && npm run prepare:public",
     "watch": "tailwindcss -i ./src/input.css -o ./styles.css --watch",
-    "serve": "http-server . -p 3000 -a 0.0.0.0",
-    "dev": "npm run watch & npm run serve"
+    "link:public": "rm -rf public && mkdir public && cd public && for f in index.html application.html index.es.html application.es.html styles.css validation.js validation.es.js; do ln -s ../$f $f; done",
+    "serve": "http-server public -p 3000 -a 0.0.0.0 -d false",
+    "dev": "npm run link:public && (npm run watch & npm run serve)"
   },
   "devDependencies": {
     "http-server": "^14.1.1",

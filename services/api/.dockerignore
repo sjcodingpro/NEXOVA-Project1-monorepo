@@ -1,7 +1,13 @@
-__pycache__
-*.pyc
+# Accounts and their password hashes: an image is copied around, and keeps what it was built with.
+db.json
+.agent_traces
 .env
 .env.*
+.venv
+venv
+__pycache__
+*.pyc
+.pytest_cache
+.coverage
 tests/
 *.log
-.venv
