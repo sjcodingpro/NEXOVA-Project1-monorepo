@@ -3,6 +3,7 @@ Service layer for users -- pure functions against TinyDB, no
 FastAPI/HTTP concerns here.
 """
 
+import os
 from datetime import datetime, timezone
 from typing import Optional
 
@@ -18,13 +19,21 @@ def _row_to_user(doc) -> dict:
     return data
 
 
+def normalise_email(email: str) -> str:
+    """`Ana@Nexova.com` and `ana@nexova.com` are one account. Permissions are compared like this too
+    (app/rfp/approvers.py), so two accounts must never differ only in that."""
+    return email.strip().lower()
+
+
 def create_user(payload: UserCreate) -> dict:
     table = get_users_table()
     now = datetime.now(timezone.utc).isoformat()
     record = {
-        "email": payload.email,
+        "email": normalise_email(payload.email),
         "hashed_password": hash_password(payload.password),
-        "is_active": True,
+        # Anybody can reach the registration form, and every account can read the company's data:
+        # an admin activates it first (PUT /users/{id}).
+        "is_active": os.environ.get("REGISTRATION_AUTO_ACTIVATE") == "1",
         # New registrations always default to "user" regardless of
         # what the client sends -- there is no role field on
         # UserCreate at all, so there is nothing to override here.
@@ -54,8 +63,9 @@ def get_user_by_id(user_id: int) -> Optional[dict]:
 
 def get_user_by_email(email: str) -> Optional[dict]:
     table = get_users_table()
+    wanted = normalise_email(email)
     for doc in table.all():
-        if doc.get("email") == email:
+        if normalise_email(doc.get("email") or "") == wanted:
             return _row_to_user(doc)
     return None
 
@@ -73,7 +83,7 @@ def update_user(user_id: int, email: Optional[str] = None, role: Optional[Role] 
 
     updates = {}
     if email is not None:
-        updates["email"] = email
+        updates["email"] = normalise_email(email)
     if role is not None:
         updates["role"] = role.value
     if is_active is not None:

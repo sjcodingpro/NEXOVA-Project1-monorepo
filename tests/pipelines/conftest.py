@@ -24,3 +24,26 @@ def _isolated_agent_state(monkeypatch, tmp_path):
     runtime.use(InMemoryMemoryStore(), AuditLog(tmp_path / "memory_audit.jsonl"))
     yield
     runtime.reset()
+
+
+@pytest.fixture
+def agent_api(monkeypatch):
+    """The /agent routes, and a function that says who is signed in: as_user("admin") or as_user("user", 7)."""
+    pytest.importorskip("fastapi")
+    pytest.importorskip("httpx")
+    monkeypatch.setenv("DATABASE_URL", "sqlite://")  # never the real database
+    monkeypatch.setenv("JWT_SECRET_KEY", "test-key-for-pytest-only-0123456789abcdef")
+    monkeypatch.syspath_prepend(str(Path(__file__).resolve().parents[2] / "services" / "api"))
+    from fastapi import FastAPI
+    from fastapi.testclient import TestClient
+
+    from app.agent.router import router
+    from app.auth.security import get_current_user
+
+    app = FastAPI()
+    app.include_router(router)
+
+    def as_user(role: str, user_id: int = 1) -> None:
+        app.dependency_overrides[get_current_user] = lambda: {"id": user_id, "role": role}
+
+    return TestClient(app), as_user

@@ -9,12 +9,13 @@ import re
 import time
 from typing import Annotated
 
+import anyio
 from fastapi import APIRouter, Depends, HTTPException, WebSocket, WebSocketDisconnect, status
 from pydantic import ValidationError
 from redis.exceptions import RedisError
 
 import app.agent.router  # noqa: F401  (puts the repo root on the path, for services.agent)
-from app.auth.security import decode_token, get_current_user
+from app.auth.security import decode_token, get_current_user, user_from_token
 from app.chat.schemas import MAX_TEXT, ChatSession, InterruptRequested, UserMessage, event
 from app.chat.service import LiveChat, chats
 
@@ -68,7 +69,7 @@ async def close_session(session_id: str, user: dict = Depends(get_current_user))
 def _user(token: str | None) -> dict | None:
     """The same check as every other route."""
     try:
-        return get_current_user(token)
+        return user_from_token(token)
     except HTTPException:
         return None
 
@@ -120,10 +121,11 @@ async def chat_socket(ws: WebSocket, session_id: str, token: str | None = None) 
     finally:
         sender.cancel()
         receiver.cancel()
-        for result in await asyncio.gather(sender, receiver, return_exceptions=True):
-            if isinstance(result, Exception) and not isinstance(result, (WebSocketDisconnect, RuntimeError)):
-                logger.error("chat %s: connection failed", session_id, exc_info=result)
-        await chats.leave(chat, queue)
+        with anyio.CancelScope(shield=True):  # if this connection is cancelled too, it must still leave the chat
+            for result in await asyncio.gather(sender, receiver, return_exceptions=True):
+                if isinstance(result, Exception) and not isinstance(result, (WebSocketDisconnect, RuntimeError)):
+                    logger.error("chat %s: connection failed", session_id, exc_info=result)
+            await chats.leave(chat, queue)
 
 
 async def _send(ws: WebSocket, queue: asyncio.Queue, session_id: str) -> None:

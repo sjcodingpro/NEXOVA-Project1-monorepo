@@ -27,9 +27,14 @@ dependencies = [
 [dependency-groups]
 dev = [
     "fakeredis>=2.41.0",
-    "fastapi==0.115.0",
+    "fastapi>=0.170.10",
+    "bcrypt==5.0.0",  # as in services/api: newer ones have no Intel macOS wheel
+    "libpass[bcrypt]==1.9.3",
+    "pydantic[email]>=2.10,<3",
+    "pyjwt>=2.16.0",
     "httpx>=0.28.1",
     "pytest>=9.2.0",
+    "tinydb==4.8.0",
 ]
 
 # markitdown -> magika -> onnxruntime: recent releases ship no Intel macOS wheel. Listing the

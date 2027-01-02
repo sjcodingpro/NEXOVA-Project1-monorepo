@@ -11,7 +11,7 @@ from pydantic import BaseModel, Field
 
 from app.auth.security import get_current_user
 
-router = APIRouter(prefix="/reporting", tags=["reporting"])
+router = APIRouter(prefix="/reporting", tags=["reporting"], dependencies=[Depends(get_current_user)])
 
 # Inside a Docker image built from services/api only, this file has fewer than 5 parent
 # folders (parents[4] would raise IndexError at import and stop the whole API from starting).

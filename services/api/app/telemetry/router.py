@@ -4,10 +4,12 @@ import time
 from datetime import datetime, timedelta, timezone
 from typing import Any
 
-from fastapi import APIRouter, Body, HTTPException, status
+from fastapi import APIRouter, Body, Depends, HTTPException, status
 from pydantic import BaseModel, ValidationError
 from sqlalchemy.exc import SQLAlchemyError
 
+from app.auth import rate_limit
+from app.auth.security import get_current_user
 from app.telemetry.analysis import build_report
 from app.telemetry.models import TelemetryEvent
 from app.telemetry.repository import bulk_insert_telemetry
@@ -60,7 +62,9 @@ def map_event_to_row(event: TelemetryEvent) -> dict[str, Any]:
     }
 
 
-@router.post("/events")
+# Public on purpose: the browser reports failed logins, and sendBeacon can't send a token. So it is write-only,
+# typed (TelemetryEvent) and limited per address.
+@router.post("/events", dependencies=[Depends(rate_limit.limited(rate_limit.telemetry))])
 def receive_events(payload: dict[str, Any] = Body(...)):
     """Validate each event on its own, then store all valid ones in one bulk insert.
 
@@ -106,7 +110,7 @@ def _as_utc(value: datetime) -> datetime:
     return value.astimezone(timezone.utc)
 
 
-@router.get("/report")
+@router.get("/report", dependencies=[Depends(get_current_user)])
 def get_report(start_date: datetime | None = None, end_date: datetime | None = None):
     """Technical report: operational metrics computed from stored events.
 
@@ -156,7 +160,7 @@ class ReportTaskRequest(BaseModel):
     simulate_failure: bool = False
 
 
-@router.post("/report", status_code=status.HTTP_202_ACCEPTED)
+@router.post("/report", status_code=status.HTTP_202_ACCEPTED, dependencies=[Depends(get_current_user)])
 def enqueue_report(body: ReportTaskRequest | None = Body(default=None)):
     """Async version of GET /telemetry/report (DEV-55).
 

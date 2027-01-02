@@ -9,10 +9,12 @@ import os
 import sys
 from pathlib import Path
 
-from fastapi import APIRouter, HTTPException, status
+from fastapi import APIRouter, Depends, HTTPException, status
 from pydantic import BaseModel, Field
 
-router = APIRouter(prefix="/knowledge", tags=["knowledge"])
+from app.auth.security import get_current_user
+
+router = APIRouter(prefix="/knowledge", tags=["knowledge"], dependencies=[Depends(get_current_user)])
 logger = logging.getLogger("nexova_api.knowledge")
 
 # The repo root holds data/. Locally it's 4 folders up from this file; in Docker it's

@@ -257,31 +257,36 @@ def test_cli_lists_and_consolidates(capsys):
 
 
 # ============================================================================ API (if FastAPI installed)
-def test_api_memory_endpoints_and_session_flow(monkeypatch):
-    pytest.importorskip("fastapi")
-    pytest.importorskip("httpx")
-    import sys
-    from pathlib import Path
-
-    from fastapi import FastAPI
-    from fastapi.testclient import TestClient
-
+def test_api_memory_endpoints_and_session_flow(monkeypatch, agent_api):
     from data.pipelines import rag
     from services.agent import llm
 
-    sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "services" / "api"))
-    from app.agent.router import router
+    monkeypatch.setattr(rag, "retrieve", lambda q: [])
+    monkeypatch.setattr(llm, "chat_json", lambda s, u: json.dumps({"reply": "Noted.", "memory_proposal": PROPOSAL.model_dump()}))
+    client, as_user = agent_api
+    as_user("user", 7)
+    r1 = client.post("/agent/query", json={"question": "Actually payroll tickets for retail clients now resolve in 24 hours."}
+                     ).json()
+    assert "Want me to remember" in r1["answer"]
+    r2 = client.post("/agent/query", json={"question": "yes", "session_id": r1["session_id"]}).json()
+    assert r2["answer"].startswith("Saved to memory")
+    as_user("admin")
+    assert client.get("/agent/memory").json()[0]["approved_by"] == "7"
+    events = [e["event"] for e in client.get("/agent/memory/audit", params={"session_id": r1["session_id"]}).json()]
+    assert events == ["proposed", "approved"]
+
+
+def test_only_the_user_who_was_asked_can_approve_a_memory(monkeypatch, agent_api):
+    from data.pipelines import rag
+    from services.agent import llm
 
     monkeypatch.setattr(rag, "retrieve", lambda q: [])
     monkeypatch.setattr(llm, "chat_json", lambda s, u: json.dumps({"reply": "Noted.", "memory_proposal": PROPOSAL.model_dump()}))
-    app = FastAPI(); app.include_router(router)
-    client = TestClient(app)
-    headers = {"X-Nexova-User-Id": "agent-maria"}
-    r1 = client.post("/agent/query", json={"question": "Actually payroll tickets for retail clients now resolve in 24 hours."},
-                     headers=headers).json()
-    assert "Want me to remember" in r1["answer"]
-    r2 = client.post("/agent/query", json={"question": "yes", "session_id": r1["session_id"]}, headers=headers).json()
-    assert r2["answer"].startswith("Saved to memory")
-    assert client.get("/agent/memory").json()[0]["approved_by"] == "agent-maria"
-    events = [e["event"] for e in client.get("/agent/memory/audit", params={"session_id": r1["session_id"]}).json()]
-    assert events == ["proposed", "approved"]
+    client, as_user = agent_api
+    as_user("user", 7)
+    asked = client.post("/agent/query", json={"question": "Actually payroll tickets for retail clients now resolve in 24 hours."}).json()
+    as_user("user", 8)
+    answer = client.post("/agent/query", json={"question": "yes", "session_id": asked["session_id"]}).json()["answer"]
+    assert "Nothing was saved" in answer
+    as_user("admin")
+    assert client.get("/agent/memory").json() == []

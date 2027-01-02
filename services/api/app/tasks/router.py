@@ -1,10 +1,11 @@
 """Task status endpoints (DEV-55)."""
 from celery.result import AsyncResult
-from fastapi import APIRouter, HTTPException, status
+from fastapi import APIRouter, Depends, HTTPException, status
 
+from app.auth.security import get_current_user, require_admin
 from app.celery_app import celery_app, read_dlq_records
 
-router = APIRouter(prefix="/tasks", tags=["tasks"])
+router = APIRouter(prefix="/tasks", tags=["tasks"], dependencies=[Depends(get_current_user)])
 
 # Celery state -> the four statuses the API exposes.
 STATUS_BY_STATE = {
@@ -18,7 +19,7 @@ STATUS_BY_STATE = {
 }
 
 
-@router.get("/dlq/records")
+@router.get("/dlq/records", dependencies=[Depends(require_admin)])  # raw error messages
 def dlq_records(limit: int = 50):
     """Tasks that failed 3 times: task_id, attempt number and error message."""
     try:

@@ -189,18 +189,9 @@ def test_failure_type_is_validated():
 
 
 # ================================================================ API (only if FastAPI is installed)
-def test_api_summary_endpoint_and_unknown_client(test_session_events):
-    pytest.importorskip("fastapi")
-    pytest.importorskip("httpx")
-    from fastapi import FastAPI
-    from fastapi.testclient import TestClient
-
-    sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "services" / "api"))
-    from app.agent.router import router
-
-    app = FastAPI()
-    app.include_router(router)
-    client = TestClient(app)
+def test_api_summary_endpoint_and_unknown_client(test_session_events, agent_api):
+    client, as_user = agent_api
+    as_user("admin")
     body = client.get("/agent/guardrails/summary", params={"session_id": "sess-observability"}).json()
     assert body["security"] == 2 and body["redirects"] == 2
     r = client.post("/agent/query", json={"question": "Hi!"}, headers={"X-Nexova-Client-Id": "nope"})

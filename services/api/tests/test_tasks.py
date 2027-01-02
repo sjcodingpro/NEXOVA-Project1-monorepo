@@ -17,6 +17,8 @@ def api(monkeypatch):
     app = FastAPI()
     app.include_router(telemetry_router)
     app.include_router(tasks_router)
+    from app.auth.security import get_current_user
+    app.dependency_overrides[get_current_user] = lambda: {"id": 1, "role": "user"}  # who may call: test_owasp.py
     return TestClient(app)
 
 

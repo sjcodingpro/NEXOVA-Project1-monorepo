@@ -33,7 +33,9 @@ from app.rfp.router import router as rfp_router
 
 logger = logging.getLogger("nexova_api")
 
-app = FastAPI(title="Nexova API", version="0.1.0")
+# The interactive docs list every route and its schema. Handy in development, a map for an attacker in production.
+DOCS = os.environ.get("API_DOCS_ENABLED", "1") == "1"
+app = FastAPI(title="Nexova API", version="0.1.0", openapi_url="/openapi.json" if DOCS else None)
 
 # L6: allow_origin_regex=r"http://localhost:\d+" is dev-only. If deployed
 # unchanged, any process able to bind a localhost port on the same
@@ -51,6 +53,16 @@ app.add_middleware(
     allow_methods=["*"],
     allow_headers=["*"],
 )
+
+
+@app.middleware("http")
+async def security_headers(request: Request, call_next):
+    response = await call_next(request)
+    response.headers["X-Content-Type-Options"] = "nosniff"
+    response.headers["X-Frame-Options"] = "DENY"
+    response.headers["Referrer-Policy"] = "no-referrer"
+    response.headers.setdefault("Cache-Control", "no-store")  # answers carry personal data
+    return response
 
 app.include_router(incidents_router)
 app.include_router(suppliers_router)

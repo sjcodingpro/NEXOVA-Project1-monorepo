@@ -61,7 +61,7 @@ class FakeCompanyApi:
         p, m = request.url.path, request.method
         if p == "/auth/login":
             return httpx.Response(200, json={"access_token": "svc-token", "token_type": "bearer"})
-        if request.headers.get("authorization") != "Bearer svc-token" and p.startswith("/api/"):
+        if request.headers.get("authorization") != "Bearer svc-token" and p.startswith(("/api/", "/inventory/")):
             return httpx.Response(401, json={"detail": "Not authenticated"})
         if p == "/api/incidents" and m == "POST":
             body = json.loads(request.content)
@@ -110,9 +110,9 @@ def env(monkeypatch, tmp_path):
     config = AuthServerConfig(type=AuthServerType.OIDC, metadata=AuthorizationServerMetadata(
         issuer=ISSUER, authorization_endpoint=ISSUER + "authorize", token_endpoint=ISSUER + "oauth/token",
         jwks_uri=ISSUER + ".well-known/jwks.json", response_types_supported=["code"]))
-    app = server.create_app(server_config=config,
-                            incidents=IncidentsApiClient("http://api", "svc@nexova.test", "pw", http),
-                            inventory=InventoryReadClient("http://api", http))
+    incidents = IncidentsApiClient("http://api", "svc@nexova.test", "pw", http)
+    app = server.create_app(server_config=config, incidents=incidents,
+                            inventory=InventoryReadClient("http://api", http, session=incidents))
     with TestClient(app) as client:
         yield client, api, tmp_path / "invocations.jsonl"
 
@@ -276,6 +276,14 @@ def test_inventory_list_and_get(env):
     assert out["total"] == 1 and out["products"][0]["current_stock"] == 7
     one = call(client, "query_inventory", {"operation": "get", "product_id": 1})["structuredContent"]
     assert one["products"][0]["sku"] == "LAP-001"
+
+
+def test_inventory_is_read_with_the_service_account(env):
+    """The inventory API needs a session since the OWASP audit: the fake one answers 401 without it."""
+    client, api, _ = env
+    call(client, "query_inventory", {"operation": "list"})
+    call(client, "get_incident", {"ticket_id": 96})
+    assert api.requests == [("POST", "/auth/login"), ("GET", "/inventory/products"), ("GET", "/api/incidents/96")]
 
 
 @pytest.mark.parametrize("args", [

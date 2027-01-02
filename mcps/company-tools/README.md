@@ -89,7 +89,7 @@ never the content), result, error code and duration.
 cd mcps/company-tools
 cp .env.example .env        # fill in the values
 uv sync
-uv run uvicorn server:app --host 0.0.0.0 --port 8010
+uv run uvicorn server:app --host 127.0.0.1 --port 8010
 curl localhost:8010/health
 curl localhost:8010/.well-known/oauth-protected-resource/mcp
 ```

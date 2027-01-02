@@ -17,7 +17,7 @@ from app.suppliers.models import (
     SupplierStatusUpdate,
 )
 
-router = APIRouter(prefix="/suppliers", tags=["suppliers"])
+router = APIRouter(prefix="/suppliers", tags=["suppliers"], dependencies=[Depends(get_current_user)])
 
 
 def _row_to_supplier(doc) -> dict:

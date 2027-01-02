@@ -6,7 +6,7 @@ IncidentsApiClient  -> the Incidents Manager (services/api, /api/incidents). Its
                        (INCIDENTS_API_EMAIL / INCIDENTS_API_PASSWORD) and caches the token,
                        logging in again once if the API answers 401.
 InventoryReadClient -> the inventory API (/inventory/products). GET only: the class has no
-                       method that can send a write, by design.
+                       method that can send a write, by design. Same service account.
 
 Every request carries an explicit timeout (COMPANY_API_TIMEOUT_S, default 5 seconds).
 """
@@ -55,12 +55,15 @@ class IncidentsApiClient:
         return r.json()["access_token"]
 
     def _call(self, method: str, path: str, **kw) -> httpx.Response:
+        return self.authorized(method, f"{self.base_url}{path}", http=self._http, **kw)
+
+    def authorized(self, method: str, url: str, *, http: httpx.Client, **kw) -> httpx.Response:
         for attempt in (1, 2):
             with self._lock:
                 if self._token is None:
                     self._token = self._login()
                 token = self._token
-            r = _request(self._http, method, f"{self.base_url}{path}",
+            r = _request(http, method, url,
                          headers={"Authorization": f"Bearer {token}"}, **kw)
             if r.status_code == 401 and attempt == 1:   # token expired: log in again, once
                 with self._lock:
@@ -85,14 +88,20 @@ class IncidentsApiClient:
 
 
 class InventoryReadClient:
-    """Read-only by construction: GET is the only verb this class can send."""
+    """Read-only by construction: GET is the only verb this class can send. It signs in through the incidents
+    client, so there is one service account and one token."""
 
-    def __init__(self, base_url: str | None = None, http: httpx.Client | None = None):
+    def __init__(self, base_url: str | None = None, http: httpx.Client | None = None,
+                 session: IncidentsApiClient | None = None):
         self.base_url = (base_url or os.environ.get("INVENTORY_API_URL", "http://localhost:8000")).rstrip("/")
         self._http = http or httpx.Client()
+        self._session = session or IncidentsApiClient()
+
+    def _get(self, path: str) -> httpx.Response:
+        return self._session.authorized("GET", f"{self.base_url}{path}", http=self._http)
 
     def list_products(self) -> httpx.Response:
-        return _request(self._http, "GET", f"{self.base_url}/inventory/products")
+        return self._get("/inventory/products")
 
     def get_product(self, product_id: int) -> httpx.Response:
-        return _request(self._http, "GET", f"{self.base_url}/inventory/products/{product_id}")
+        return self._get(f"/inventory/products/{product_id}")

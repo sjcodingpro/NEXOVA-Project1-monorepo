@@ -5,11 +5,9 @@ the README's generic /products, /orders/inbound, /orders/outbound
 wording -- CONTEXT.md's own router table uses those exact paths too,
 even though the underlying entities are named Asset/AssetEntry/AssetExit.
 
-Auth: writes (POST) always require auth, per the milestone brief. GET
-routes are left public here, matching this repo's existing precedent
-in suppliers/router.py (list/get suppliers are public; only
-create/update/delete require auth) -- Nexova's CONTEXT.md doesn't
-override this with a HealthCore-style "GET also requires auth" rule.
+Auth: every route needs a session, reads included. They were public until
+the OWASP audit (docs/security/owasp-top10-report.md, finding C3): orders
+name suppliers and the employees that equipment is assigned to.
 """
 
 from typing import List
@@ -32,7 +30,7 @@ from app.inventory.schemas import (
 )
 from app.inventory.service import InsufficientStockError
 
-router = APIRouter(prefix="/inventory", tags=["inventory"])
+router = APIRouter(prefix="/inventory", tags=["inventory"], dependencies=[Depends(get_current_user)])
 
 
 @router.get("/products", response_model=List[AssetOut])

@@ -11,7 +11,7 @@ Routes
   POST /mcp                                     MCP endpoint, bearer JWT required (discovery too)
   GET  /health                                  liveness (public, no company data)
 
-Run (from this folder):  uv run uvicorn server:app --host 0.0.0.0 --port 8010
+Run (from this folder):  uv run uvicorn server:app --host 127.0.0.1 --port 8010
 """
 from __future__ import annotations
 
@@ -127,7 +127,8 @@ def create_app(*, server_config=None, incidents: IncidentsApiClient | None = Non
                           stateless_http=True, json_response=True, streamable_http_path="/mcp",
                           transport_security=_transport_security())
     mcp.mcp_auth = mcp_auth
-    tools.register(mcp, mcp_auth, incidents or IncidentsApiClient(), inventory or InventoryReadClient())
+    incidents = incidents or IncidentsApiClient()
+    tools.register(mcp, mcp_auth, incidents, inventory or InventoryReadClient(session=incidents))
 
     @contextlib.asynccontextmanager
     async def lifespan(app):

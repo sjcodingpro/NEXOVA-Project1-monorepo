@@ -98,7 +98,7 @@ class TestResetPasswordFailureModes:
         path from 'malformed JWT' -- the JWT itself is well-formed and
         correctly signed, only its payload content is wrong."""
         from datetime import datetime, timedelta, timezone
-        from jose import jwt
+        import jwt
         from app.auth.security import JWT_ALGORITHM, JWT_SECRET_KEY
 
         bad_payload = {

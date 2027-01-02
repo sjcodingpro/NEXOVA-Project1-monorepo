@@ -24,7 +24,8 @@ load_dotenv()
 
 # --- TinyDB (existing, unchanged) -------------------------------------------
 
-DB_PATH = Path(__file__).resolve().parent.parent / "db.json"
+# TINYDB_PATH: in production the file lives in a volume, not next to the code.
+DB_PATH = Path(os.environ.get("TINYDB_PATH") or Path(__file__).resolve().parent.parent / "db.json")
 db = TinyDB(DB_PATH)
 db_lock = threading.Lock()
 

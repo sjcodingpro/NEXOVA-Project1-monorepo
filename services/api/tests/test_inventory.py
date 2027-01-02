@@ -82,7 +82,7 @@ class TestStockComputation:
             headers=headers,
         )
 
-        response = inventory_client.get(f"/inventory/products/{asset_id}")
+        response = inventory_client.get(f"/inventory/products/{asset_id}", headers=headers)
 
         assert response.json()["current_stock"] == 12  # 10 + 5 - 3
 
@@ -97,8 +97,8 @@ class TestStockComputation:
             headers=headers,
         )
 
-        list_response = inventory_client.get("/inventory/products")
-        single_response = inventory_client.get(f"/inventory/products/{asset['id']}")
+        list_response = inventory_client.get("/inventory/products", headers=headers)
+        single_response = inventory_client.get(f"/inventory/products/{asset['id']}", headers=headers)
 
         listed = next(a for a in list_response.json() if a["id"] == asset["id"])
         assert listed["current_stock"] == single_response.json()["current_stock"] == 7
@@ -258,7 +258,7 @@ class TestUserUuidTracking:
             headers=headers,
         )
 
-        response = inventory_client.get("/inventory/orders")
+        response = inventory_client.get("/inventory/orders", headers=headers)
 
         row = response.json()[0]
         assert row["user_uuid"]
@@ -310,10 +310,10 @@ class TestNPlusOneAvoidance:
         for i in range(8):
             _make_asset(inventory_client, headers, sku=f"NXV-TEST-{i:03d}")
 
-        queries_for_8 = self._count_queries(inventory_engine, lambda: inventory_client.get("/inventory/products"))
+        queries_for_8 = self._count_queries(inventory_engine, lambda: inventory_client.get("/inventory/products", headers=headers))
 
         _make_asset(inventory_client, headers, sku="NXV-TEST-EXTRA")
-        queries_for_9 = self._count_queries(inventory_engine, lambda: inventory_client.get("/inventory/products"))
+        queries_for_9 = self._count_queries(inventory_engine, lambda: inventory_client.get("/inventory/products", headers=headers))
 
         # If this were N+1, adding one more asset would add at least
         # one more query. It shouldn't add any.
@@ -331,13 +331,13 @@ class TestNPlusOneAvoidance:
                 headers=headers,
             )
 
-        queries_for_6 = self._count_queries(inventory_engine, lambda: inventory_client.get("/inventory/orders"))
+        queries_for_6 = self._count_queries(inventory_engine, lambda: inventory_client.get("/inventory/orders", headers=headers))
 
         inventory_client.post(
             "/inventory/orders/inbound",
             json={"asset_id": asset["id"], "quantity": 1, "supplier": "X", "office": "Valencia"},
             headers=headers,
         )
-        queries_for_7 = self._count_queries(inventory_engine, lambda: inventory_client.get("/inventory/orders"))
+        queries_for_7 = self._count_queries(inventory_engine, lambda: inventory_client.get("/inventory/orders", headers=headers))
 
         assert queries_for_7 == queries_for_6

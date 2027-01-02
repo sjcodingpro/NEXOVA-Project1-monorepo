@@ -6,7 +6,7 @@ import time
 from pathlib import Path
 from types import SimpleNamespace
 
-os.environ.setdefault("JWT_SECRET_KEY", "test-secret-key-for-pytest-only")
+os.environ.setdefault("JWT_SECRET_KEY", "test-key-for-pytest-only-0123456789abcdef")
 os.environ["DATABASE_URL"] = "sqlite://"  # never the real database
 
 ROOT = Path(__file__).resolve().parents[2]

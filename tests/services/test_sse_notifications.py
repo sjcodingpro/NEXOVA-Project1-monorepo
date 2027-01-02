@@ -4,7 +4,7 @@ from datetime import datetime, timedelta, timezone
 
 import httpx
 import pytest
-from jose import jwt
+import jwt
 from rfp_fakes import VANTEX, VENDOR, install, sample
 
 PAYLOAD_KEYS = {"ticket_id", "rfp_id", "client_name", "client_hq", "services_requested", "status", "created_at"}

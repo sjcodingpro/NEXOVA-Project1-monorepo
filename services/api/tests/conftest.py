@@ -11,7 +11,8 @@ import os
 import sys
 from pathlib import Path
 
-os.environ.setdefault("JWT_SECRET_KEY", "test-secret-key-for-pytest-only")
+os.environ.setdefault("JWT_SECRET_KEY", "test-key-for-pytest-only-0123456789abcdef")
+os.environ.setdefault("DATABASE_URL", "sqlite://")  # never the real database
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
@@ -20,6 +21,13 @@ from sqlalchemy import event
 from sqlmodel import Session, SQLModel, create_engine
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
+
+
+@pytest.fixture(autouse=True)
+def no_rate_limits():
+    from app.auth import rate_limit
+    for limiter in rate_limit.ALL:
+        limiter.reset()
 
 
 # --- TinyDB (auth/users) -- unchanged from AUTH-088 -------------------------

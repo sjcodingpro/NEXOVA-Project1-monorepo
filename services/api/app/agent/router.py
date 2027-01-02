@@ -8,12 +8,13 @@ GET  /agent/guardrails/summary[?session_id=...]
 GET  /agent/memory         approved memories (read-only view of the memory store)
 GET  /agent/memory/audit   audit trail of every memory proposal and decision [?session_id=]
 
-Sessions (Milestone 8 Part 2): each request runs for ONE client account. `client_id` comes from the
-X-Nexova-Client-Id header (set by the authenticating gateway / widget backend, never typed by the
-end customer); unknown accounts are rejected with 403. Reuse `session_id` across turns so the
-guardrail summary covers the whole conversation, and so the agent can classify the answer to
-its memory proposal. `X-Nexova-User-Id` identifies the internal support agent (Milestone 8
-Part 1): without it the agent answers but never offers to remember anything.
+Who can do what (docs/security/owasp-top10-report.md, finding C1): every route needs a session, and who is
+asking always comes from it. Each user sees the traces of their own runs; an admin sees them all, plus the
+memory, its audit trail and the guardrail counters, which mix every client account.
+
+Each request runs for ONE client account: the default one. Only an admin can choose another with
+X-Nexova-Client-Id. Reuse `session_id` across turns so the agent can classify the answer to its memory
+proposal: only the user who got the proposal can approve it.
 
 No RAG or agent logic lives here: the router only invokes services/agent/graph.py and maps
 its error codes to HTTP responses. The graph is imported (and so compiled) when this module
@@ -24,8 +25,11 @@ import os
 import sys
 from pathlib import Path
 
-from fastapi import APIRouter, Header, HTTPException, Query, status
+from fastapi import APIRouter, Depends, Header, HTTPException, Query, Request, status
 from pydantic import BaseModel, Field
+
+from app.auth.audit import security_event
+from app.auth.security import get_current_user, require_admin
 
 # services/agent and data/ live at the repo root (4 levels up locally; RAG_REPO_ROOT in Docker).
 _PARENTS = Path(__file__).resolve().parents
@@ -39,7 +43,7 @@ from services.agent.harness.policy import SupportSession, UnknownClientError, de
 from services.agent.memory import runtime as memory_runtime  # noqa: E402
 from services.agent.tracing import get_trace, list_traces  # noqa: E402
 
-router = APIRouter(prefix="/agent", tags=["agent"])
+router = APIRouter(prefix="/agent", tags=["agent"], dependencies=[Depends(get_current_user)])
 logger = logging.getLogger("nexova_api.agent")
 
 # Graph error code -> (HTTP status, message). Messages never include exception details.
@@ -63,14 +67,20 @@ class AgentQueryResponse(BaseModel):
     session_id: str
 
 
+def _is_admin(user: dict) -> bool:
+    return user.get("role") == "admin"
+
+
 @router.post("/query", response_model=AgentQueryResponse)
-def agent_query(body: AgentQueryRequest,
-                x_nexova_client_id: str | None = Header(None),
-                x_nexova_user_id: str | None = Header(None, max_length=64)) -> AgentQueryResponse:
+def agent_query(body: AgentQueryRequest, request: Request, user: dict = Depends(get_current_user),
+                x_nexova_client_id: str | None = Header(None)) -> AgentQueryResponse:
+    client_id = x_nexova_client_id or default_client_id()
+    if client_id != default_client_id() and not _is_admin(user):
+        security_event("access_denied", request, user_id=user["id"], needs="client_account")
+        raise HTTPException(status.HTTP_403_FORBIDDEN, "You can't act for that client account.")
     try:
         kwargs = {"session_id": body.session_id} if body.session_id else {}
-        session = SupportSession(client_id=x_nexova_client_id or default_client_id(),
-                                 user_id=x_nexova_user_id, **kwargs)
+        session = SupportSession(client_id=client_id, user_id=str(user["id"]), **kwargs)
     except UnknownClientError:
         raise HTTPException(status.HTTP_403_FORBIDDEN, "Unknown client account.")
     record = run_agent(body.question, session=session)
@@ -83,30 +93,30 @@ def agent_query(body: AgentQueryRequest,
                               session_id=session.session_id)
 
 
-@router.get("/guardrails/summary")
+@router.get("/guardrails/summary", dependencies=[Depends(require_admin)])
 def guardrail_summary(session_id: str | None = Query(None, max_length=64)):
     """{"security": n, "content": n, "structural": n, "redirects": n, "blocks": n, "by_guardrail": {...}}"""
     return session_summary(session_id)
 
 
-@router.get("/memory")
+@router.get("/memory", dependencies=[Depends(require_admin)])
 def agent_memory():
     return [e.model_dump() for e in memory_runtime.store().list()]
 
 
-@router.get("/memory/audit")
+@router.get("/memory/audit", dependencies=[Depends(require_admin)])
 def agent_memory_audit(session_id: str | None = Query(None, max_length=64)):
     return memory_runtime.audit().read(session_id=session_id)
 
 
 @router.get("/traces")
-def agent_traces(limit: int = Query(20, ge=1, le=200)):
-    return list_traces(limit)
+def agent_traces(limit: int = Query(20, ge=1, le=200), user: dict = Depends(get_current_user)):
+    return list_traces(limit, user_id=None if _is_admin(user) else str(user["id"]))
 
 
 @router.get("/traces/{trace_id}")
-def agent_trace(trace_id: str):
+def agent_trace(trace_id: str, user: dict = Depends(get_current_user)):
     record = get_trace(trace_id)
-    if record is None:
+    if record is None or not (_is_admin(user) or record.get("user_id") == str(user["id"])):
         raise HTTPException(status.HTTP_404_NOT_FOUND, "Trace not found.")
     return record

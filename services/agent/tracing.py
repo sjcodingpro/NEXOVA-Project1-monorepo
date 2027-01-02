@@ -52,13 +52,20 @@ def save_trace(record: dict) -> None:
         f.write(json.dumps(record, ensure_ascii=False, default=str) + "\n")
 
 
-def list_traces(limit: int = 20) -> list[dict]:
-    """Most recent traces first."""
+def list_traces(limit: int = 20, user_id: str | None = None) -> list[dict]:
+    """Most recent traces first. With `user_id`, only the runs of that user."""
     path = trace_path()
     if not path.exists():
         return []
-    lines = path.read_text(encoding="utf-8").splitlines()
-    return [json.loads(line) for line in reversed(lines[-limit:]) if line.strip()]
+    found: list[dict] = []
+    for line in reversed(path.read_text(encoding="utf-8").splitlines()):
+        if len(found) == limit:
+            break
+        if line.strip():
+            record = json.loads(line)
+            if user_id is None or record.get("user_id") == user_id:
+                found.append(record)
+    return found
 
 
 def get_trace(trace_id: str) -> dict | None:

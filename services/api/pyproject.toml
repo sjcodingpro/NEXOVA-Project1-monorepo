@@ -3,13 +3,13 @@ name = "nexova-api"
 version = "0.1.0"
 requires-python = ">=3.11,<3.14"
 dependencies = [
-    "fastapi==0.115.0",
+    "fastapi>=0.170.10",
     "uvicorn[standard]>=0.31.1",
-    "python-multipart==0.0.9",
+    "python-multipart>=0.0.37",
     "tinydb==4.8.0",
     "pydantic[email]>=2.10,<3",
-    "python-jose[cryptography]>=3.5.0",
-    "libpass[bcrypt]>=1.9.3",
+    "pyjwt>=2.16.0",
+    "libpass[bcrypt]>=1.9.3,<1.10",
     "resend>=2.44.0",
     "python-dotenv>=1.2.3",
     "sqlmodel>=0.0.33",

@@ -436,7 +436,8 @@ def memory_gate(state: dict):
     note = _NOTES[d.label].format(fact=d.edited_fact or pending.proposal.fact)
     if d.label in ("approve", "edit"):
         fact = d.edited_fact or pending.proposal.fact
-        refused = memory_policy.forbidden_reason(fact) or (None if user_id else "no_identified_user")
+        refused = (memory_policy.forbidden_reason(fact) or (None if user_id else "no_identified_user")
+                   or (None if user_id == pending.user_id else "not_the_user_who_was_asked"))
         if refused:
             audit.record("write_refused", **base, final_fact=fact, written=False, reason=refused)
             note = (f"I can't store that: it breaks Nexova's memory rules ({refused.replace('_', ' ')}). "

@@ -9,7 +9,8 @@ tests caught it").
 from datetime import datetime, timedelta, timezone
 
 import pytest
-from jose import JWTError, jwt
+import jwt
+from jwt import PyJWTError as JWTError
 
 from app.auth.security import (
     JWT_ALGORITHM,

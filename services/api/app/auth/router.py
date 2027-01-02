@@ -4,9 +4,10 @@
 
 import logging
 
-from fastapi import APIRouter, Depends, HTTPException, status
-from jose import JWTError
+from fastapi import APIRouter, Depends, HTTPException, Request, status
 
+from app.auth import rate_limit
+from app.auth.audit import client_ip, security_event
 from app.auth.email import send_reset_email
 from app.auth.models import (
     ChangePasswordRequest,
@@ -17,12 +18,14 @@ from app.auth.models import (
     TokenResponse,
 )
 from app.auth.security import (
+    JWTError,
     create_access_token,
     create_reset_token,
     decode_token,
     get_current_user,
     hash_password,
     validate_reset_token,
+    verify_nobody,
     verify_password,
 )
 from app.profiles import service as profiles_service
@@ -34,25 +37,35 @@ router = APIRouter(prefix="/auth", tags=["auth"])
 
 
 @router.post("/login", response_model=TokenResponse)
-async def login(payload: LoginRequest):
+async def login(payload: LoginRequest, request: Request):
     invalid_credentials = HTTPException(
         status_code=status.HTTP_401_UNAUTHORIZED,
         detail="Incorrect email or password.",
     )
 
+    address = client_ip(request)
+    account = f"{address}|{users_service.normalise_email(payload.email)}"
+    rate_limit.login_account.check(account, request)
+    rate_limit.login_address.check(address, request)
+
     user = users_service.get_user_by_email(payload.email)
     if user is None:
+        verify_nobody(payload.password)
+    if user is None or not verify_password(payload.password, user["hashed_password"]):
+        rate_limit.login_account.hit(account)
+        rate_limit.login_address.hit(address)
+        security_event("login_failed", request, user_id=user["id"] if user else None)
         raise invalid_credentials
 
-    if not verify_password(payload.password, user["hashed_password"]):
-        raise invalid_credentials
-
+    rate_limit.login_account.forget(account)
     if not user.get("is_active", True):
+        security_event("login_inactive_account", request, user_id=user["id"])
         raise HTTPException(
             status_code=status.HTTP_401_UNAUTHORIZED,
-            detail="This account is inactive.",
+            detail="This account is inactive. An administrator has to activate it.",
         )
 
+    security_event("login_succeeded", request, level=logging.INFO, user_id=user["id"])
     token = create_access_token(user_id=user["id"], role=user["role"])
     return TokenResponse(access_token=token)
 
@@ -68,7 +81,7 @@ async def read_current_user(current_user: dict = Depends(get_current_user)):
     )
 
 
-@router.post("/forgot-password")
+@router.post("/forgot-password", dependencies=[Depends(rate_limit.limited(rate_limit.password_reset))])
 async def forgot_password(payload: ForgotPasswordRequest):
     # Always returns the same response regardless of whether the email
     # exists -- an attacker must not be able to use this endpoint to
@@ -99,8 +112,8 @@ async def forgot_password(payload: ForgotPasswordRequest):
     return {"message": "If that address is registered, a reset link has been sent."}
 
 
-@router.post("/reset-password")
-async def reset_password(payload: ResetPasswordRequest):
+@router.post("/reset-password", dependencies=[Depends(rate_limit.limited(rate_limit.password_reset))])
+async def reset_password(payload: ResetPasswordRequest, request: Request):
     invalid_token = HTTPException(
         status_code=status.HTTP_400_BAD_REQUEST,
         detail="Invalid or expired token.",
@@ -126,6 +139,7 @@ async def reset_password(payload: ResetPasswordRequest):
 
     new_hashed = hash_password(payload.new_password)
     users_service.bump_password_changed_at(user_id, new_hashed, used_reset_jti=jti)
+    security_event("password_reset", request, level=logging.INFO, user_id=user_id)
 
     return {"message": "Password has been reset successfully."}
 
@@ -133,6 +147,7 @@ async def reset_password(payload: ResetPasswordRequest):
 @router.post("/change-password")
 async def change_password(
     payload: ChangePasswordRequest,
+    request: Request,
     current_user: dict = Depends(get_current_user),
 ):
     if not verify_password(payload.current_password, current_user["hashed_password"]):
@@ -143,5 +158,8 @@ async def change_password(
 
     new_hashed = hash_password(payload.new_password)
     users_service.bump_password_changed_at(current_user["id"], new_hashed)
+    security_event("password_changed", request, level=logging.INFO, user_id=current_user["id"])
 
-    return {"message": "Password changed successfully."}
+    # Every older session has just ended, this one included: it continues with a new token.
+    token = create_access_token(user_id=current_user["id"], role=current_user["role"])
+    return {"message": "Password changed successfully.", "access_token": token}
