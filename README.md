@@ -131,7 +131,7 @@ cd services/api && uv run python ../../scripts/seed_inventory.py     # Supabase 
 cd services/api && uv run uvicorn app.main:app --reload --port 8000
 
 # MCP server (not part of docker compose)
-cd mcps/company-tools && uv sync && uv run uvicorn server:app --host 0.0.0.0 --port 8010
+cd mcps/company-tools && uv sync && uv run uvicorn server:app --host 127.0.0.1 --port 8010
 
 # Any UI
 cd uis/<app> && npm install && npm run dev
@@ -263,8 +263,8 @@ receive_question → input_guard → memory_gate → (casual_answer | recall_mem
 | LLM call | [llm.py](./services/agent/llm.py) → `chat()` in [data/pipelines/rag.py:139](./data/pipelines/rag.py#L139) | |
 | Traces | [tracing.py](./services/agent/tracing.py) → `data/agent_traces/runs.jsonl` (gitignored) | |
 
-The caller identifies the account with the `X-Nexova-Client-Id` header (an unknown client gets 403). Memory writes
-require `X-Nexova-User-Id`. Known clients are in `DEMO_CLIENTS`
+Every `/agent` route needs a login, and the user comes from it. Only an admin can choose another client account with
+`X-Nexova-Client-Id`. Security: [docs/security/owasp-top10-report.md](./docs/security/owasp-top10-report.md). Known clients are in `DEMO_CLIENTS`
 ([harness/policy.py:48](./services/agent/harness/policy.py#L48)) and can be overridden with `NEXOVA_SUPPORT_CLIENTS`.
 
 Useful CLIs:

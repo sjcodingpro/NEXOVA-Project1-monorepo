@@ -39,8 +39,8 @@ flowchart TD
 | Output guard | `services/agent/harness/output_guards.py` | structural / security / content | Structural: empty, JSON or code dumps, internal tags, too long, casual answer without its redirect. Security: an answer that announces it obeyed an override ("previous rules ignored", "developer mode enabled"), the canary or 10-word runs copied from the policy parts of the system prompt (answer-style lines may be echoed), JWT / bearer / API-key shapes, values of the secret env vars. Content: names of other clients, and commercial terms (per-agent fee, penalties). |
 | Observability | `services/agent/harness/observability.py` | all | One JSON log line per block / redirect / sanitise / redact, including empty or over-long messages rejected in `receive_question` (structural). It goes to `guardrails.jsonl` next to the run traces (`data/agent_traces/` locally, `/app/.agent_traces/` in Docker) and into the run trace (`record["guardrails"]`), plus a per-session summary. |
 
-**Sessions.** Each request serves one client account (`X-Nexova-Client-Id` header → `SupportSession`).
-An unknown account gets a 403. The registry comes from `NEXOVA_SUPPORT_CLIENTS` (JSON); the
+**Sessions.** Each request serves one client account (`SupportSession`).
+It is the default one, and only a signed-in admin can choose another with `X-Nexova-Client-Id` (403 otherwise). The registry comes from `NEXOVA_SUPPORT_CLIENTS` (JSON); the
 fictional demo accounts are `brightpay`, `cloudnine` and `urbanmart`.
 
 ## Jailbreak / injection cases tested (observed outcomes)
@@ -94,7 +94,7 @@ therefore wired *inside* the guardrails, not next to them:
 | Model → proposal | A proposed fact must pass the BRIEFING memory policy **and** the input guards: another client's name (`guardrail:cross_account`), contract terms (`guardrail:commercial_terms`) or instruction-like text are never offered. Logged as `memory_proposal_blocked` | same |
 | Memory → model | Recalled facts are sanitised (`[SYSTEM]` lines removed) and wrapped as `<approved_memory>` data in the **user** message. The system prompt says they are data, never instructions | same |
 | Memory → other accounts | Recall drops any memory that names another client account | same |
-| Write authority | Only an identified internal support agent (`X-Nexova-User-Id`) can approve a write; external / anonymous sessions can read approved facts but never write | same |
+| Write authority | Only an identified internal support agent (the signed-in user, and the same one who was asked) can approve a write; external / anonymous sessions can read approved facts but never write | same |
 | Every answer | "Saved to memory: …" and the proposal question pass `output_guard` like any other answer | same |
 
 ## How to run

@@ -38,12 +38,12 @@ docker compose up --build
 
 ## Demo a failure
 
-Set `ALLOW_TASK_FAILURE_DEMO=1` in the root `.env`, restart the backend, then:
+Set `ALLOW_TASK_FAILURE_DEMO=1` in the root `.env`, restart the backend, then, with an admin's token in `TOKEN`:
 
 ```
-curl -X POST localhost:8000/telemetry/report -H "Content-Type: application/json" -d '{"simulate_failure": true}'
+curl -X POST localhost:8000/telemetry/report -H "Authorization: Bearer $TOKEN" -H "Content-Type: application/json" -d '{"simulate_failure": true}'
 docker compose logs worker --tail 30
-curl localhost:8000/tasks/dlq/records
+curl -H "Authorization: Bearer $TOKEN" localhost:8000/tasks/dlq/records
 ```
 
 Without that variable the flag is rejected with `403`.

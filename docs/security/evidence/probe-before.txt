@@ -1,0 +1,48 @@
+# Before: main at 40fbf46, 2027-01-02, Docker Compose stack
+
+## Routes, without a session
+GET /agent/traces                  200 50801B
+GET /agent/memory                  200 2B
+GET /agent/memory/audit            200 2B
+GET /agent/guardrails/summary      200 127B
+GET /tasks/dlq/records             200 1345B
+GET /telemetry/report              200 1276B
+GET /suppliers                     200 4936B
+GET /inventory/products            200 717B
+GET /inventory/orders              200 4833B
+GET /reporting/pipeline-runs/latest 503 73B
+GET /docs                          200 934B
+GET /openapi.json                  200 57684B
+GET /users                         401 44B
+GET /api/incidents                 401 44B
+GET /rfp/tickets                   401 44B
+
+## Redis, without a password
+redis, no password: PING -> b'+PONG\r\n'
+redis, no password: DBSIZE -> b':6\r\n'
+redis, no password: CONFIG GET requirepass -> b'*2\r\n$11\r\nrequirepass\r\n$0\r\n\r\n'
+
+## Files the public website serves by mistake
+GET /package.json                  200
+GET /node_modules/                 200
+
+## Published ports (0.0.0.0 = every network)
+backend: 0.0.0.0:8000->8000/tcp
+flower: 0.0.0.0:5555->5555/tcp
+qdrant: 0.0.0.0:6333->6333/tcp, 6334/tcp
+redis: 0.0.0.0:6379->6379/tcp
+ui: 0.0.0.0:3000-3001->3000-3001/tcp
+worker: 8000/tcp
+
+## User of the processes, and secrets in the UI container (names only)
+backend: root
+worker: root
+ui: root
+ui secrets: AGENT_OAUTH_CLIENT_SECRET DATABASE_URL JWT_SECRET_KEY PG_CLIENT_SECRET RAG_API_KEY RESEND_API_KEY RFP_APPROVERS
+
+## Accounts file inside the API image
+/app/db.json
+
+## Headers of the backoffice
+HTTP/1.1 200 OK
+X-Powered-By: Next.js

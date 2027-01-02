@@ -1,0 +1,61 @@
+##### BEFORE
+$ ssh root@server id
+uid=0(root) gid=0(root) groups=0(root)
+$ ssh nexova-ops@server id
+nexova-ops@server: Permission denied (publickey,password).
+$ nmap -Pn -p 22,80,443,3000,3001,5555,6333,6379,8000,8010 server
+22/tcp   open  ssh
+80/tcp   open  http
+443/tcp  open  https
+3000/tcp open  ppp
+3001/tcp open  nessus
+5555/tcp open  freeciv
+6333/tcp open  unknown
+6379/tcp open  redis
+8000/tcp open  http-alt
+8010/tcp open  xmpp
+
+##### harden.sh
+== Packages
+== User nexova-ops
+== Folders in /srv/nexova
+== Firewall
+== SSH
+ * Reloading OpenBSD Secure Shell server's configuration sshd
+   ...done.
+== Done. Before closing this session, check in another terminal: ssh nexova-ops@<server>, then sudo -v
+
+##### AFTER
+$ ssh root@server id
+root@server: Permission denied (publickey).
+$ ssh nexova-ops@server id
+uid=1001(nexova-ops) gid=1001(nexova-ops) groups=1001(nexova-ops),27(sudo)
+$ nmap -Pn -p 22,80,443,3000,3001,5555,6333,6379,8000,8010 server
+22/tcp   open     ssh
+80/tcp   open     http
+443/tcp  open     https
+3000/tcp filtered ppp
+3001/tcp filtered nessus
+5555/tcp filtered freeciv
+6333/tcp filtered unknown
+6379/tcp filtered redis
+8000/tcp filtered http-alt
+8010/tcp filtered xmpp
+
+##### verify.sh
+ok    root can't log in over SSH
+ok    SSH doesn't accept passwords
+ok    only nexova-ops may use SSH
+ok    nexova-ops isn't root and has sudo
+ok    the application's user can't log in
+ok    the application reads the code
+ok    the application can't change the code
+ok    the application writes its state
+ok    the application writes its logs
+ok    the application can't read .env
+ok    other users can't enter /srv/nexova
+ok    the firewall is on and denies by default
+ok    only 22, 80 and 443 are allowed
+
+##### harden.sh a second time: still passes
+13

@@ -317,3 +317,20 @@
 - Decision: LangGraph `custom` stream mode: `messages` is silent because the nodes call the OpenAI client directly.
 - Decision: an interruption closes the model's stream; LangGraph's `interrupt()` is not used.
 - Limit: the agent has no memory of earlier chat messages (as before), and pub/sub works within one API process.
+
+## OWASP Top 10 audit (`feature/owasp-top10-audit`, 2027-01-02)
+
+- [x] Report with 10 categories for backend, frontend and agent: `docs/security/owasp-top10-report.md`, evidence next to it
+- [x] Fixes: login on every route but 7, accounts activated by an admin, identity from the session in `/agent`, sessions
+      that end with the account or password, login limits, security log, patched dependencies
+- [x] Containers run unprivileged and publish on `127.0.0.1`; `docker-compose.prod.yml` with Caddy and TLS
+- [x] `infra/server/harden.sh`, `verify.sh` and `rehearse.sh`; guide in `docs/security/server-hardening.md`
+- [ ] Apply `harden.sh` to the real server
+- [ ] Next.js in `uis/talent-pipeline-tracker` (critical advisories): waits for confirmation, see `AGENTS.md` §3
+- Decision: RFP permissions go by email, so only an admin can change an email.
+- Decision: `python-jose` replaced by PyJWT, because its advisory has no fixed version.
+- Gotcha: Docker publishes ports around ufw. Never write `ports:` without `127.0.0.1` in development.
+- Gotcha: npm on macOS leaves Linux packages out of the lockfile, and `npm ci` fails in Docker. Regenerate it in `node:24-alpine`.
+- Gotcha: `node_modules` and the API's `.venv` live in Docker volumes that survive a rebuild. After changing dependencies,
+  `docker compose up -d --build -V` doesn't renew named volumes: remove `*_backoffice_modules`, `*_website_modules` or `*_api_venv`.
+- Open: tickets have no client field. Needed before customers use the chat.

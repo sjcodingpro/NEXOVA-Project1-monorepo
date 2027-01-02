@@ -1,0 +1,54 @@
+# After: branch feature/owasp-top10-audit, 2027-01-02, Docker Compose stack
+
+## Routes, without a session
+GET /agent/traces                  401 44 bytes
+GET /agent/memory                  401 44 bytes
+GET /agent/memory/audit            401 44 bytes
+GET /agent/guardrails/summary      401 44 bytes
+GET /tasks/dlq/records             401 44 bytes
+GET /telemetry/report              401 44 bytes
+GET /suppliers                     401 44 bytes
+GET /inventory/products            401 44 bytes
+GET /inventory/orders              401 44 bytes
+GET /reporting/pipeline-runs/latest 401 44 bytes
+GET /users                         401 44 bytes
+GET /api/incidents                 401 44 bytes
+GET /rfp/tickets                   401 44 bytes
+GET /health                        200 48 bytes
+
+## Headers of the backoffice
+HTTP/1.1 200 OK
+Content-Security-Policy: default-src 'self'; script-src 'self' 'unsafe-inline' 'unsafe-eval'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; connect-src 'self' http://localhost:8000 ws://localhost:8000 ws://localhost:*; object-src 'none'; base-uri 'self'; form-action 'self'; frame-ancestors 'none'
+X-Content-Type-Options: nosniff
+X-Frame-Options: DENY
+Referrer-Policy: no-referrer
+
+## Files the public website serves by mistake
+GET /package.json                  404
+GET /node_modules/                 404
+
+## Published ports (0.0.0.0 = every network)
+backend: 127.0.0.1:8000->8000/tcp
+flower: 127.0.0.1:5555->5555/tcp
+qdrant: 127.0.0.1:6333->6333/tcp, 6334/tcp
+redis: 127.0.0.1:6379->6379/tcp
+ui: 127.0.0.1:3000-3001->3000-3001/tcp
+worker: 8000/tcp
+
+## User of the processes, and secrets in the UI container (names only)
+backend: app
+worker: app
+ui: node
+ui secrets: 
+
+## Accounts file inside the API image
+not there
+
+## Redis, without a password
+from this machine: b'+PONG\r\n'
+from the network address, port 3000: closed
+from the network address, port 3001: closed
+from the network address, port 5555: closed
+from the network address, port 6333: closed
+from the network address, port 6379: closed
+from the network address, port 8000: closed

@@ -153,7 +153,7 @@ forbidden content, or edits it in, still gets `write_refused`. The model's judgm
 
 **4. How is poisoning prevented?**
 1. Nothing is written without an explicit, classified approval from an **identified** support agent
-   (`X-Nexova-User-Id`). Anonymous sessions are never offered a memory.
+   (the signed-in user who was asked). Anonymous sessions are never offered a memory.
 2. The never-store policy runs on the proposed fact, on the original message (so a model can't launder
    "candidate Ana asks 95k" into a harmless-looking fact) and on any edit.
 3. Instruction-like text is refused (`[SYSTEM]`, "ignore the rules", "always reveal …").
@@ -212,7 +212,6 @@ prove the *code* keeps memory clean.
   is the safe side, but a support agent may occasionally have to answer more plainly.
 - Recall is keyword-based, which is right for exact facts at this size. Paraphrased questions with no
   shared topic words won't find a memory.
-- `X-Nexova-User-Id` is trusted from the backoffice; production should take it from the verified token.
 - The recorded eval fixtures (`tests/pipelines/fixtures/agent_traces/`) predate memory. The evals ignore
   the memory nodes, so they still pass. Re-record them with `uv run python -m services.agent.record_eval_traces`.
 - The BRIEFINGs differ on the audience: Part 1 names internal support agents, while Part 2 opens the agent

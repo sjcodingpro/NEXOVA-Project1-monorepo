@@ -73,7 +73,7 @@ since each depends on the last.
 - `DELETE /suppliers/{id}`
 - `POST /api/incidents/analyze`
 
-Left public: `GET /suppliers` (list/filter), `GET /suppliers/{id}`,
+Left public (closed since the OWASP audit, `docs/security/owasp-top10-report.md`): `GET /suppliers` (list/filter), `GET /suppliers/{id}`,
 `GET /api/incidents/results/export`.
 
 ### Verified before handoff and again in the real repo

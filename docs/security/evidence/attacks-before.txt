@@ -1,0 +1,9 @@
+WORKED   C1  a stranger uses the agent as another client's support, signed as Roberto  [200]
+WORKED   C1  a stranger reads other people's conversations with the agent  [200]
+WORKED   C2  a stranger registers and logs in to the backoffice  [200]
+WORKED   C2  an employee makes themselves the approver of Javier's proposals  [200]
+WORKED   C3  a stranger reads the suppliers and their rates  [200]
+WORKED   C4  a deactivated employee goes on working, and reactivates the account  [200]
+WORKED   C6  20 passwords tried on one account without being stopped  [429 x 0]
+
+7 of 7 attacks worked
