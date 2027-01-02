@@ -12,7 +12,10 @@ from __future__ import annotations
 
 import logging
 import os
+from contextlib import contextmanager
+from contextvars import ContextVar
 from functools import lru_cache
+from typing import Callable
 
 from data.process.rag import COLLECTION, COMPANY, embed, embedding_model, get_qdrant_client
 
@@ -120,14 +123,40 @@ def generation_model() -> str:
     return model
 
 
+_token_sink: ContextVar[Callable[[str], None] | None] = ContextVar("rag_token_sink", default=None)
+
+
+@contextmanager
+def streaming(sink: Callable[[str], None]):
+    """Inside this block the chat model is asked to stream, and `sink` gets each piece as it arrives. The
+    caller of the model still gets the whole text. If `sink` raises, the connection to the model is closed,
+    which stops the generation."""
+    token = _token_sink.set(sink)
+    try:
+        yield
+    finally:
+        _token_sink.reset(token)
+
+
 def _chat(system_prompt: str, user_message: str) -> str:
     """The single chat-model call. System policy and user content always travel in separate
     roles: nothing from the user or from retrieved text is ever formatted into `system_prompt`."""
-    response = _generation_client().chat.completions.create(
+    request = dict(
         model=generation_model(),
         messages=[{"role": "system", "content": system_prompt}, {"role": "user", "content": user_message}],
         temperature=0.2,
     )
+    sink = _token_sink.get()
+    if sink is not None:
+        sink("")  # nothing to ask if the caller has already given up
+        pieces = []
+        with _generation_client().chat.completions.create(**request, stream=True) as stream:
+            for chunk in stream:
+                piece = (chunk.choices[0].delta.content if chunk.choices else None) or ""
+                pieces.append(piece)
+                sink(piece)
+        return "".join(pieces).strip()
+    response = _generation_client().chat.completions.create(**request)
     return (response.choices[0].message.content or "").strip()
 
 
