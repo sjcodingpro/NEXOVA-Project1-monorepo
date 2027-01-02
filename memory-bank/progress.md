@@ -305,4 +305,15 @@
 - Decision: metadata and `rfp_id` are saved before the departments' analysis, so a ticket whose analysis fails keeps them.
 - Gotcha: open streams block uvicorn's reload and shutdown: `--timeout-graceful-shutdown 3` in the Dockerfile.
 - Gotcha: redis-py 8 closes a silent socket after 5 s by default: a blocking read needs a longer `socket_timeout`.
-- Next: Part 2 (WebSockets).
+- Part 2 (WebSockets): see below.
+
+## Support chat over WebSocket — Real-Time Systems Part 2 (`feature/websocket-chat`, 2027-01-02)
+
+- [x] `services/api/app/chat/`: `WS /ws/chat/{session_id}` (same JWT), one in-memory channel per session, conversations in Redis
+- [x] `services/agent/streaming.py`: the same agent, streamed and stoppable; the output guard checks text before it is shown
+- [x] Backoffice `/support-chat`: live typing, interrupt, stop, reconnection with snapshot (`lib/chat-socket.ts`)
+- [x] Tests: `tests/services/test_ws_chat.py`, `tests/uis/chat-client.test.ts`; design in `docs/real-time-communication/WEBSOCKET_CHAT.md`
+- [x] Docker + real model in Chrome: interrupt after 4 tokens, two tabs, connection cut in the middle of an answer
+- Decision: LangGraph `custom` stream mode: `messages` is silent because the nodes call the OpenAI client directly.
+- Decision: an interruption closes the model's stream; LangGraph's `interrupt()` is not used.
+- Limit: the agent has no memory of earlier chat messages (as before), and pub/sub works within one API process.
