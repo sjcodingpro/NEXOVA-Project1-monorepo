@@ -10,6 +10,17 @@ class TicketCreated(BaseModel):
     status: str
 
 
+class RfpTicketCreatedEvent(BaseModel):
+    """Data of the `rfp_ticket_created` event (docs/real-time/nexova-BRIEFING.md, section 3)."""
+    ticket_id: str
+    rfp_id: str
+    client_name: Optional[str]
+    client_hq: Optional[str]
+    services_requested: Optional[list[str]]
+    status: str
+    created_at: datetime
+
+
 class StatusEvent(BaseModel):
     status: str
     at: datetime

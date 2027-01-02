@@ -26,6 +26,7 @@ from app.reporting.router import router as reporting_router
 from app.tasks.router import router as tasks_router
 from app.knowledge.router import router as knowledge_router
 from app.agent.router import router as agent_router
+from app.events.router import router as events_router
 from app.rfp.pipeline import init_rfp_db
 from app.rfp.router import router as rfp_router
 
@@ -62,6 +63,7 @@ app.include_router(tasks_router)
 app.include_router(knowledge_router)
 app.include_router(agent_router)
 app.include_router(rfp_router)
+app.include_router(events_router)
 
 
 @app.on_event("startup")

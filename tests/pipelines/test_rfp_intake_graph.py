@@ -10,7 +10,7 @@ from data.pipelines.rfp_intake import service
 from data.pipelines.rfp_intake.agents.orchestrator import plan_workstreams
 from data.pipelines.rfp_intake.agents.synthesizer import synthesize
 from data.pipelines.rfp_intake.agents.workers import WORKERS
-from data.pipelines.rfp_intake.models import DepartmentSection, create_tables, utcnow
+from data.pipelines.rfp_intake.models import DepartmentSection, RFPMetadata, create_tables, utcnow
 
 
 @pytest.fixture
@@ -88,6 +88,26 @@ def test_non_rfp_is_discarded_before_any_other_agent_runs(engine, monkeypatch):
     assert rfp.readability["word_count"] > 0
 
 
+def test_registration_is_reported_once_while_the_ticket_is_still_analyzing(engine, monkeypatch):
+    model = install(monkeypatch, VANTEX | {"orchestrator": RuntimeError("gateway down")})
+    ticket_id, seen = upload(engine, 1), []
+
+    def on_registered(ticket, rfp):
+        seen.append((ticket.ticket_id, ticket.status, ticket.rfp_id == rfp.rfp_id, rfp.client_name))
+        assert model.agents_called() == ["classifier", "metadata"]  # the long part hasn't started
+
+    with pytest.raises(RuntimeError):
+        service.run_intake(ticket_id, engine, on_registered)
+    install(monkeypatch, VANTEX)
+    assert service.run_intake(ticket_id, engine, on_registered) == "intake_complete"  # the retry
+    assert seen == [(ticket_id, "analyzing", True, "Vantex Retail Group, S.A.")]
+
+
+def test_discarded_document_is_never_registered(engine, monkeypatch):
+    install(monkeypatch, VENDOR)
+    service.run_intake(upload(engine, 3), engine, lambda *_: pytest.fail("not an RFP"))
+
+
 def test_running_a_finished_ticket_again_changes_nothing(engine, monkeypatch):
     model = install(monkeypatch, VANTEX)
     ticket_id = upload(engine, 1)
@@ -108,12 +128,15 @@ def test_crash_leaves_a_retryable_ticket_with_no_partial_result(engine, monkeypa
         service.prepare_retry(session, ticket_id)  # the job runner hasn't given up yet
     service.record_failure(ticket_id, engine)
     ticket, rfp, sections = read(engine, ticket_id)
-    assert ticket.status == "analyzing" and service.current_error(ticket) and rfp is None and sections == []
+    assert ticket.status == "analyzing" and service.current_error(ticket) and sections == []
+    assert rfp.client_name == "Vantex Retail Group, S.A." and rfp.departments_needed is None  # known before the crash
 
     install(monkeypatch, VANTEX)
     with Session(engine) as session:
         assert service.prepare_retry(session, ticket_id).pipeline_error is None
     assert service.run_intake(ticket_id, engine) == "intake_complete"
+    with Session(engine) as session:
+        assert [r.rfp_id for r in session.exec(select(RFPMetadata)).all()] == [rfp.rfp_id]  # reused, not duplicated
 
 
 def test_job_that_died_silently_is_reported_as_stalled(engine):

@@ -1,8 +1,10 @@
 "use client";
 
-import { type FormEvent, useRef, useState } from "react";
+import { type FormEvent, useEffect, useRef, useState } from "react";
 import Link from "next/link";
 import RfpStatusBadge from "@/components/RfpStatusBadge";
+import { useRfpArrivals } from "@/components/RfpNotifications";
+import { withArrivals } from "@/lib/rfp-arrivals";
 import { listRfpTickets, uploadRfp } from "@/lib/rfp-api";
 import { formatDateTime, isInProgress } from "@/lib/rfp-labels";
 import { usePolling } from "@/lib/usePolling";
@@ -13,11 +15,22 @@ const MAX_BYTES = 10 * 1024 * 1024; // same limit as the API
 const anyInProgress = (tickets: RfpTicketSummary[]) => tickets.some(isInProgress);
 
 export default function RfpIntakePage() {
-  const { data: tickets, error, refresh } = usePolling(listRfpTickets, anyInProgress);
+  const { data: tickets, error, refresh, update } = usePolling(listRfpTickets, anyInProgress);
+  const { arrivals, connections } = useRfpArrivals();
   const [file, setFile] = useState<File | null>(null);
   const [uploading, setUploading] = useState(false);
   const [uploadError, setUploadError] = useState<string | null>(null);
   const input = useRef<HTMLInputElement>(null);
+
+  useEffect(() => {
+    // A new RFP appears from its event alone, without loading the list again.
+    update((current) => withArrivals(current, arrivals));
+  }, [arrivals, update]);
+
+  useEffect(() => {
+    // The stream was down until now: whatever changed meanwhile is in the list.
+    if (connections > 0) void refresh();
+  }, [connections, refresh]);
 
   function choose(next: File | null) {
     setUploadError(next && next.size > MAX_BYTES ? "The PDF is larger than 10 MB." : null);
