@@ -61,6 +61,15 @@ export function hasValidToken(): boolean {
   return !isTokenExpired(token);
 }
 
+/** The signed-in user's id, as the API writes it in the token. Only to adapt the UI: the API decides. */
+export function currentUserId(): string | null {
+  try {
+    return JSON.parse(atob((getToken() ?? "").split(".")[1])).sub ?? null;
+  } catch {
+    return null;
+  }
+}
+
 export function logout(): void {
   clearToken();
   // eslint-disable-next-line @next/next/no-location-assign-relative-destination
