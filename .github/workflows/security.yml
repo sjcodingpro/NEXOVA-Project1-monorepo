@@ -1,0 +1,39 @@
+name: Dependency scan
+
+# OWASP A06. Fails when a dependency that reaches production has a known vulnerability with a fix, on every pull
+# request and once a week: advisories appear without anybody touching the code.
+on:
+  pull_request:
+  schedule:
+    - cron: "0 6 * * 1"
+
+permissions:
+  contents: read
+
+jobs:
+  python:
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        project: [services/api, mcps/company-tools]
+    steps:
+      - uses: actions/checkout@v6
+      - uses: astral-sh/setup-uv@v7
+      - run: uv export --project ${{ matrix.project }} --frozen --no-dev --no-emit-project --no-hashes -q -o /tmp/requirements.txt
+      # Ignored: no fixed version exists. Each one is explained in docs/security/owasp-top10-report.md, A06.
+      - run: >-
+          uvx pip-audit -r /tmp/requirements.txt --no-deps --disable-pip --desc off
+          --ignore-vuln PYSEC-2026-4403 --ignore-vuln PYSEC-2026-4404 --ignore-vuln PYSEC-2026-4405 --ignore-vuln PYSEC-2026-4406
+  npm:
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        app: [backoffice, website]
+    steps:
+      - uses: actions/checkout@v6
+      - uses: actions/setup-node@v6
+        with:
+          node-version: 24
+      - run: cd uis/${{ matrix.app }} && npm audit --package-lock-only --audit-level=high

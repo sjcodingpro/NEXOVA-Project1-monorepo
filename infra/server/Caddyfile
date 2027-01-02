@@ -1,0 +1,30 @@
+{
+	email {$ACME_EMAIL}
+}
+
+# Caddy gets and renews the certificates, and sends http:// to https://.
+(secure) {
+	header {
+		Strict-Transport-Security "max-age=31536000"
+		-Server
+	}
+}
+
+{$DOMAIN} {
+	import secure
+	header X-Content-Type-Options nosniff
+	header X-Frame-Options DENY
+	header Referrer-Policy strict-origin-when-cross-origin
+	reverse_proxy ui:3000
+}
+
+app.{$DOMAIN} {
+	import secure
+	reverse_proxy ui:3001
+}
+
+# Also carries the event stream (SSE) and the chat (WebSocket).
+api.{$DOMAIN} {
+	import secure
+	reverse_proxy backend:8000
+}

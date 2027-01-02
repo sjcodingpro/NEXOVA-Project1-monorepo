@@ -26,6 +26,8 @@ jobs:
         run: uv run pytest tests/pipelines/test_memory_flow.py tests/pipelines/test_memory_components.py -v
       - name: Run tests/pipelines
         run: uv run pytest tests/pipelines -v
+      - name: API tests (auth, and the attacks of docs/security/owasp-top10-report.md)
+        run: cd services/api && uv run --frozen pytest -q
       - name: Live notifications (SSE endpoint, over a real socket)
         run: uv run --project services/api pytest tests/services -v
       - uses: actions/setup-node@v6
