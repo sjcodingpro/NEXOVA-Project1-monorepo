@@ -1,6 +1,7 @@
 # Live RFP notifications (Real-Time Systems, Part 1)
 
-When a new RFP arrives, every open backoffice shows it within a second, on any page, without a refresh.
+Once an uploaded document is classified as an RFP, every open backoffice shows it right away, on any page, without a
+refresh. The classification itself took about 30 s with the real model.
 Business rules: [nexova-BRIEFING.md](./nexova-BRIEFING.md).
 
 ```
@@ -58,6 +59,8 @@ the session check and the reconnection are shared.
 - If Redis fails at the moment of publishing, there is no card. The error is logged and the ticket is in the list.
 - Over HTTP/1.1 a browser allows 6 connections per host, and each tab uses one: with 6 or more backoffice tabs
   open, requests would wait. HTTP/2 in front of the API removes the limit.
+- On start, the API prepares its Supabase tables before it accepts connections. With a slow link that took up to 4
+  minutes; the browsers keep retrying and recover when it is ready.
 - The `/rfp` list still polls every 3 s while a ticket is in progress, to follow its status. New tickets don't
   depend on that.
 
